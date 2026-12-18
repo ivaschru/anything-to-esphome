@@ -95,13 +95,18 @@ class Monitor1UpdateTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.qingping_esphome.monitor1_update import track_monitor1_updates
 
         raw = json.dumps(index()).encode()
-        hass = SimpleNamespace(config_entries=SimpleNamespace(async_entries=Mock(return_value=[])))
+        # HA's entity registry caches its singleton by the hashable HA object.
+        hass = Mock(config_entries=SimpleNamespace(async_entries=Mock(return_value=[])))
         with patch("custom_components.qingping_esphome.firmware_update.download_public",
                    AsyncMock(return_value=raw)) as download:
             releases = await fetch_catalog(hass, include_monitor1=True)
             download.assert_awaited_once()
         coordinator = SimpleNamespace(data=releases, async_request_refresh=AsyncMock())
-        entry = SimpleNamespace(async_on_unload=Mock())
+        from homeassistant.helpers import device_registry as dr, entity_registry as er
+        devices, registry = Mock(), Mock()
+        registry.async_get_entity_id.return_value = None
+        hass.data = {dr.DATA_REGISTRY: devices, er.DATA_REGISTRY: registry}
+        entry = SimpleNamespace(async_on_unload=Mock(), domain="qingping_esphome")
         add = Mock()
         with patch("custom_components.qingping_esphome.monitor1_update.async_track_time_interval") as interval:
             track_monitor1_updates(hass, entry, coordinator, add)
@@ -112,10 +117,16 @@ class Monitor1UpdateTests(unittest.IsolatedAsyncioTestCase):
         mac = "02:11:22:33:44:55"
         runtime = SimpleNamespace(available=True, device_info=DeviceInfo(
             mac_address=mac, project_name="ivaschru.qingping_monitor1_s8", project_version="1"))
-        esphome = SimpleNamespace(unique_id=mac, runtime_data=runtime, data={"noise_psk": "fixture-only"})
+        esphome = SimpleNamespace(entry_id="source", unique_id=mac, runtime_data=runtime, data={"noise_psk": "fixture-only"})
         hass.config_entries.async_entries.return_value = [esphome]
+        devices.async_get_device_by_connection.return_value = None
+        reconcile()
+        add.assert_not_called()
+        devices.async_get_device_by_connection.return_value = SimpleNamespace(id="physical")
         reconcile()
         update = add.call_args.args[0][0]
+        self.assertEqual(update.device_entry.id, "physical")
+        self.assertIsNone(update.device_info)
         self.assertEqual((update.installed_version, update.latest_version, update.state), ("1", "2", "on"))
         self.assertFalse(update.supported_features & UpdateEntityFeature.INSTALL)
         self.assertIn("firmware-monitor1-s8-v2", await update.async_release_notes())
@@ -138,3 +149,110 @@ class Monitor1UpdateTests(unittest.IsolatedAsyncioTestCase):
         reconcile()
         self.assertFalse(update.available)
         add.assert_called_once()
+
+
+@unittest.skipUnless(importlib.util.find_spec("homeassistant"), "Optional HA SDK required")
+class MonitorDeviceTests(unittest.IsolatedAsyncioTestCase):
+    """Run discovery through real HA registries and its update entity platform."""
+
+    async def asyncSetUp(self):
+        import tempfile
+        from types import MappingProxyType
+        from aioesphomeapi import DeviceInfo
+        from homeassistant.config_entries import ConfigEntries, ConfigEntry
+        from homeassistant.core import HomeAssistant
+        from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        hass = self.hass = HomeAssistant(temp.name)
+        self.addAsyncCleanup(hass.async_stop, force=True)
+        hass.config_entries = ConfigEntries(hass, {})
+        await hass.config_entries.async_initialize()
+        self.mac = "02:11:22:33:44:55"
+        self.connection = (dr.CONNECTION_NETWORK_MAC, self.mac)
+        self.uid = "qingping_esphome_021122334455_monitor1_firmware"
+
+        async def make_entry(domain, unique_id):
+            entry = ConfigEntry(version=1, minor_version=1, domain=domain, title=domain,
+                                data={"noise_psk": "fixture-only"}, options={}, source="user",
+                                unique_id=unique_id, discovery_keys=MappingProxyType({}), subentries_data=[])
+            with patch.object(hass.config_entries, "async_setup", AsyncMock(return_value=True)):
+                await hass.config_entries.async_add(entry)
+            return entry
+
+        self.owner = await make_entry("qingping_esphome", "qingping_esphome")
+        self.source = await make_entry("esphome", self.mac)
+        self.source.runtime_data = SimpleNamespace(available=True, device_info=DeviceInfo(
+            mac_address=self.mac, project_name="ivaschru.qingping_monitor1_s8", project_version="1"))
+        self.devices = hass.data[dr.DATA_REGISTRY] = dr.DeviceRegistry(hass)
+        await self.devices.async_load()
+        self.registry = hass.data[er.DATA_REGISTRY] = er.EntityRegistry(hass)
+        await self.registry.async_load()
+
+    def device(self, entry):
+        return self.devices.async_get_or_create(config_entry_id=entry.entry_id,
+                                                connections={self.connection}, name=entry.title)
+
+    async def add_update(self):
+        import logging
+        from datetime import timedelta
+        from homeassistant.helpers.entity_platform import EntityPlatform
+        from custom_components.qingping_esphome import update
+        from custom_components.qingping_esphome.firmware_catalog import parse_monitor1_releases
+        from custom_components.qingping_esphome.monitor1_update import track_monitor1_updates
+
+        platform = EntityPlatform(hass=self.hass, logger=logging.getLogger(__name__), domain="update",
+                                  platform_name=self.owner.domain, platform=update,
+                                  scan_interval=timedelta(minutes=1), entity_namespace=None)
+        platform.config_entry = self.owner
+        coordinator = SimpleNamespace(data=parse_monitor1_releases(index()), async_add_listener=Mock())
+        installer = SimpleNamespace(status=AsyncMock(return_value=(True, None)), install=AsyncMock())
+        created = []
+        with patch("custom_components.qingping_esphome.monitor1_update.async_track_time_interval") as timer:
+            track_monitor1_updates(self.hass, self.owner, coordinator, created.extend, installer)
+            await platform.async_add_entities(created)
+            await self.hass.async_block_till_done()
+            timer.call_args.args[1]()
+            await self.hass.async_block_till_done()
+        self.assertEqual(len(created), 1)
+        self.assertEqual(len(platform.entities), 1)
+        installer.install.assert_not_awaited()
+        self.addAsyncCleanup(platform.async_reset)
+        return created[0]
+
+    async def test_first_discovery_does_not_create_an_installer_device(self):
+        from homeassistant.helpers import device_registry as dr
+        device = self.device(self.source)
+        update = await self.add_update()
+        self.assertEqual(self.registry.async_get(update.entity_id).device_id, device.id)
+        self.assertEqual(dr.async_entries_for_config_entry(self.devices, self.owner.entry_id), [])
+        self.assertEqual(update.state, "on")
+
+    async def test_migrate_only_the_empty_old_device_keep_entity_and_sensor(self):
+        old = self.device(self.owner)
+        device = self.device(self.source)
+        sensor = self.registry.async_get_or_create(
+            "sensor", "esphome", "fixture_co2", config_entry=self.source, device_id=device.id)
+        prior = self.registry.async_get_or_create(
+            "update", self.owner.domain, self.uid, config_entry=self.owner, device_id=old.id)
+        prior = self.registry.async_update_entity(prior.entity_id, new_entity_id="update.custom", name="My update")
+        update = await self.add_update()
+        self.assertEqual(update.entity_id, prior.entity_id)
+        current = self.registry.async_get(prior.entity_id)
+        self.assertEqual((current.id, current.name, current.device_id), (prior.id, prior.name, device.id))
+        self.assertEqual(self.registry.async_get(sensor.entity_id), sensor)
+        self.assertIsNone(self.devices.async_get(old.id))
+        self.assertEqual(self.devices.async_get(device.id), device)
+
+    async def test_never_remove_a_shell_still_used_by_another_disabled_entity(self):
+        from homeassistant.helpers.entity_registry import RegistryEntryDisabler
+        old = self.device(self.owner)
+        device = self.device(self.source)
+        self.registry.async_get_or_create(
+            "update", self.owner.domain, self.uid, config_entry=self.owner, device_id=old.id)
+        self.registry.async_get_or_create("sensor", self.owner.domain, "extra", config_entry=self.owner,
+                                         device_id=old.id, disabled_by=RegistryEntryDisabler.USER)
+        update = await self.add_update()
+        self.assertEqual(self.registry.async_get(update.entity_id).device_id, device.id)
+        self.assertIsNotNone(self.devices.async_get(old.id))

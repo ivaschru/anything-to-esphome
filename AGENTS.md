@@ -52,7 +52,14 @@
 - Monitor 1 source release notices use the existing catalog refresh and the
   cached identity, project name and version of a connected ESPHome entry.
   Preserve the separate S8 and SCD40 source lines. Report releases on the
-  existing HA device. A source kit alone grants RELEASE_NOTES and starts no
+  existing HA device. Resolve the physical device by the MAC and the exact
+  ESPHome config entry together. Use the existing device_entry on the update
+  entity. DeviceInfo under our installer would register a second device.
+  Keep the original unique ID, entity ID and integration ownership. Move
+  the old registry entry before retiring only its empty, MAC-only device.
+  Exercise the real HA entity platform in test_monitor1_release_notices.py,
+  including late discovery, migration, and unrelated disabled entities.
+  A source kit alone grants RELEASE_NOTES and starts no
   build or connection. INSTALL requires matching owner-prepared private
   bundles, an administrator and fresh encrypted device/Store verification.
   Invalid runtime metadata must leave the Lite catalog usable.

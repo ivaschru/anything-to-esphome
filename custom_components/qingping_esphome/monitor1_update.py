@@ -8,7 +8,7 @@ from homeassistant.components.update import UpdateDeviceClass, UpdateEntity, Upd
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
 from .firmware_catalog import FirmwareError, MONITOR1_CO2_TYPES, Monitor1Release
@@ -45,8 +45,44 @@ def connected_monitors(hass):
         version = info.project_version
         if (profile and entry.data.get("noise_psk") and isinstance(version, str)
                 and re.fullmatch(r"[1-9][0-9]{0,15}", version) and int(version) < 2**53):
-            monitors[mac] = ConnectedMonitor(profile, version)
+            # Keep the originating entry with this observation. Connections
+            # (including a Wi-Fi MAC) are unique only within a config entry.
+            monitors[mac] = ConnectedMonitor(profile, version), entry
     return {mac: monitor for mac, monitor in monitors.items() if mac not in ambiguous}
+
+
+def _bind_device(hass, owner, entity, device):
+    """Keep the original update entity and retire its old MAC-only shell."""
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id("update", owner.domain, entity.unique_id)
+    previous = registry.async_get(entity_id) if entity_id else None
+    if previous is not None and previous.config_entry_id != owner.entry_id:
+        # A second installer entry cannot migrate the first one's entity.
+        return False
+
+    # HA accepts an existing device_entry on a helper entity. Passing
+    # DeviceInfo here would create a second device under the installer even
+    # with the exact same MAC. Retain the updater's own platform and ACL.
+    entity.device_entry = device
+    if previous is None or previous.device_id == device.id:
+        return True
+
+    # Move first, even if disabled or renamed. Removing the device first
+    # would delete its entities, losing customizations and history continuity.
+    registry.async_update_entity(entity_id, device_id=device.id)
+    if previous.device_id is None:
+        return True
+    devices = dr.async_get(hass)
+    connection = (dr.CONNECTION_NETWORK_MAC, dr.format_mac(entity.mac))
+    old = devices.async_get_device_by_connection(connection, owner.entry_id)
+    if (old is not None and old.id == previous.device_id
+            and old.connections == {connection} and not old.identifiers
+            and not er.async_entries_for_device(registry, old.id, include_disabled_entities=True)
+            and not dr.async_entries_for_parent_device(devices, old.id)
+            and not any(other.via_device_id == old.id for other in
+                        dr.async_entries_for_config_entry(devices, owner.entry_id))):
+        devices.async_remove_device(old.id)
+    return True
 
 
 def track_monitor1_updates(hass, entry, coordinator, async_add_entities, installer=None):
@@ -54,19 +90,35 @@ def track_monitor1_updates(hass, entry, coordinator, async_add_entities, install
 
     @callback
     def reconcile(_now=None):
-        current = connected_monitors(hass)
-        for mac, entity in entities.items():
-            entity.observe(current.get(mac))
+        missing = set(entities)
         new = []
-        for mac, monitor in current.items():
-            if mac not in entities:
-                entities[mac] = Monitor1FirmwareUpdate(coordinator, mac, monitor, installer)
-                new.append(entities[mac])
+        for mac, (monitor, source) in connected_monitors(hass).items():
+            # ESPHome can publish its metadata before it registers the main
+            # device. Wait for the next inventory tick instead of inventing one.
+            device = dr.async_get(hass).async_get_device_by_connection(
+                (dr.CONNECTION_NETWORK_MAC, dr.format_mac(mac)), source.entry_id)
+            if device is None:
+                continue
+            entity = entities.get(mac)
+            if entity is None:
+                entity = Monitor1FirmwareUpdate(coordinator, mac, monitor, installer)
+            # ESPHome may have been removed and re-added for the same
+            # monitor. Rebind the existing entity without a second offer.
+            if entity.device_entry is None or entity.device_entry.id != device.id:
+                if not _bind_device(hass, entry, entity, device):
+                    continue
+            if mac in missing:
+                missing.remove(mac)
+                entity.observe(monitor)
+            else:
+                entities[mac] = entity
+                new.append(entity)
+        for mac in missing:
+            entities[mac].observe(None)
         if new:
             async_add_entities(new)
 
-    # ESPHome can load or reconnect after the installer. This inventory only
-    # reads HA's cache and adds no API requests or connections to a monitor.
+    # Discovery and registry migration never contact a monitor or run OTA.
     entry.async_on_unload(async_track_time_interval(hass, reconcile, timedelta(minutes=1)))
     reconcile()
 
@@ -83,7 +135,6 @@ class Monitor1FirmwareUpdate(UpdateEntity):
         self.coordinator = coordinator
         self.mac, self.installer = mac, installer
         self._attr_unique_id = f"qingping_esphome_{mac.lower()}_monitor1_firmware"
-        self._attr_device_info = DeviceInfo(connections={(dr.CONNECTION_NETWORK_MAC, dr.format_mac(mac))})
         self._monitor = monitor
         self._listening = False
         self._prepared = None
@@ -191,7 +242,7 @@ class Monitor1FirmwareUpdate(UpdateEntity):
                     candidates.append(entry)
             except ValueError:
                 continue
-        if len(candidates) != 1 or connected_monitors(self.hass).get(self.mac) != monitor:
+        if len(candidates) != 1 or connected_monitors(self.hass).get(self.mac) != (monitor, candidates[0]):
             raise HomeAssistantError("The connected Monitor 1 identity changed")
         return candidates[0]
 
