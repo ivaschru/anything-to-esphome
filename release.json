@@ -1,0 +1,52 @@
+{
+  "build": {
+    "entry": "ports/monitor1/build_update_candidate.py",
+    "esphome": "2026.10.1",
+    "private_profile_required": true,
+    "private_stock_qt_required": true,
+    "source_ref": "295dbe79bc0bbd53b4d9a140b540086d6bec193e",
+    "ziglang": "0.14.1"
+  },
+  "delivery": "source-build-private-profile",
+  "features": [
+    "Full ESPHome interface",
+    "CO2, temperature, humidity and tVOC",
+    "PM control",
+    "Persistent settings",
+    "English/Russian UI",
+    "Guarded factory return",
+    "Panel clock sync with Home Assistant on connection and every hour"
+  ],
+  "format": "qingping-monitor1-runtime-source-v1",
+  "hardware": {
+    "architecture": "armv7l",
+    "co2_type": 2,
+    "model": "CGS1",
+    "soc": "RK3128",
+    "stock_version": "4.1.8_0287"
+  },
+  "limitations": [
+    "Initial USB/HACS installation is experimental and is not enabled by this release.",
+    "HA installation requires an administrator and the exact previous and target private builds.",
+    "Personalized ARM programs and the matching vendor Qt library stay private.",
+    "Cold power cycling, absent-AP recovery and battery transitions are not hardware-qualified for this release.",
+    "Bluetooth proxy is not implemented."
+  ],
+  "package_family": "cgs1-linux-armv7-full-runtime",
+  "profile": "monitor1-s8",
+  "public_version": 3,
+  "qualification": {
+    "automatic_update_ready": false,
+    "exact_release_build_hardware_tested": false,
+    "existing_private_runtime_tested": true,
+    "initial_installation_ready": false
+  },
+  "release_url": "https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-s8-v3",
+  "source": {
+    "sha256": "ebc3893ab0631a6bd2aa925dbb01c0f447134c0feb37d15ef66c9c61626ec06a",
+    "size": 1009066,
+    "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-s8-v3/monitor1-runtime-source.tar.gz"
+  },
+  "source_commit": "295dbe79bc0bbd53b4d9a140b540086d6bec193e",
+  "source_url": "https://github.com/ivaschru/anything-to-esphome/tree/295dbe79bc0bbd53b4d9a140b540086d6bec193e"
+}
