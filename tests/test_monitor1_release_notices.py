@@ -229,6 +229,14 @@ class MonitorDeviceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dr.async_entries_for_config_entry(self.devices, self.owner.entry_id), [])
         self.assertEqual(update.state, "on")
 
+    async def test_scd40_stays_on_its_own_release_line_and_device(self):
+        from aioesphomeapi import DeviceInfo
+        self.source.runtime_data.device_info = DeviceInfo(
+            mac_address=self.mac, project_name="ivaschru.qingping_monitor1_scd40", project_version="2")
+        device = self.device(self.source)
+        update = await self.add_update()
+        self.assertEqual((update.device_entry.id, update.latest_version), (device.id, "8"))
+
     async def test_migrate_only_the_empty_old_device_keep_entity_and_sensor(self):
         old = self.device(self.owner)
         device = self.device(self.source)

@@ -1,3 +1,23 @@
+## 0.3.14 – Monitor 1 firmware on the ESPHome device
+
+### English
+
+- For Qingping Air Monitor 1 (S8 and SCD40), open the existing ESPHome
+  device to find **Firmware** alongside the sensors. The integration waits
+  for ESPHome to register the device instead of adding a second one.
+- On reconnect, the existing update entity keeps its ID and custom name.
+  The integration removes its old device once it is empty. Installing
+  this integration update leaves the monitor firmware unchanged.
+
+### Русский
+
+- У Qingping Air Monitor 1 (S8 и SCD40) строка **Прошивка** теперь находится
+  в карточке ESPHome вместе с показаниями. Интеграция ждёт регистрации
+  датчика в ESPHome и больше не создаёт вторую карточку.
+- При подключении датчика сущность обновления сохраняет идентификатор
+  и заданное вами имя. Интеграция удаляет прежнюю карточку, если она
+  опустела. Версия прошивки самого датчика при этом не меняется.
+
 ## Monitor 1 S8 – runtime 3
 
 ### English
