@@ -34,6 +34,18 @@ ARCHIVE_SHA = "ba06bfcac332f0b7e2261963d2d934b491bd6a1c2718913697c6bc05b0392b7e"
 IMAGE_SHA = "803dbd841ae95b3a9ee8103bf242c0097e714bfbdf42f5610ea8c47406c35df8"
 IMAGE_SIZE = 1470608
 
+# HACS can lag the independent OTA channel. The current catalog remembers
+# older versions for adoption, but only lists hashes for its newest image.
+# These are the original asset records from firmware-catalog at 48711028.
+# Keep them outside the compiler inputs: adding pins to lite434-release.json
+# itself would change the very source digest we need to verify.
+HACS_TEMPLATES = {
+    ("lite-434", "2026.11.10-ui25-434sources5", 8, 5): {
+        "image": (1700064, "dd4f7374e70c24aa471e4a33195539a46e2e53d6a0c6d51eb2ae737e3cb90711"),
+        "manifest": (1269, "11aa09f59fdeb4e0350b379592188ddf033dac35a93c0311d05fbf3a106511de"),
+    },
+}
+
 
 def git_read(root, *arguments):
     try:
@@ -163,11 +175,30 @@ def reuse_current(root, opener=urllib.request.urlopen, *, profile="lite"):
         # One-time build bootstrap while the new channel is not initialized.
         # Only an explicit 404 qualifies; network/index faults never fall back.
         raw = reader(catalog.LEGACY_CATALOG_URL, catalog.MAX_INDEX_BYTES)
-    if raw is None: return False
-    releases = catalog.parse_catalog(json.loads(raw))
     current = json.loads((root / metadata_path).read_text())[profile]
+    key = (profile, current["version"], current["revision"], current.get("public_version"))
+    pins = HACS_TEMPLATES.get(key)
+    if raw is None:
+        if pins:
+            raise RuntimeError("Published template requires a readable firmware catalog")
+        return False
+    releases = catalog.parse_catalog(json.loads(raw))
     release = releases.get(profile)
-    if not release or release.version != current["version"] or release.revision != current["revision"]: return False
+    if not release or release.version != current["version"] or release.revision != current["revision"]:
+        if not pins:
+            return False
+        # A newer catalog release is not a request to compile the old one.
+        # Reconstruct only the pinned asset references and run them through
+        # the same profile, source, image and slot checks as a live release.
+        tag = catalog.firmware_tag(profile, current["public_version"])
+        prefix = f"https://raw.githubusercontent.com/{catalog.REPOSITORY}/{tag}/{stem}"
+        assets = {}
+        for field, suffix in (("image", ".bin"), ("manifest", ".json")):
+            size, sha = pins[field]
+            assets[field] = {"url": prefix + suffix, "size": size, "sha256": sha}
+        release = catalog.Release.parse(profile, {
+            **current, **assets, "release_url": f"https://github.com/{catalog.REPOSITORY}/tree/{tag}",
+        })
     dirty = git_read(root,"status","--porcelain","--untracked-files=all","--",*folders,*recipes)
     if dirty: raise RuntimeError("Use a clean source snapshot for published firmware reuse")
     manifest_raw = reader(release.manifest.url, release.manifest.size)

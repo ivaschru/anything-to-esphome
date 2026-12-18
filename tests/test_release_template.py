@@ -58,6 +58,48 @@ class ReleaseTemplateTests(unittest.TestCase):
         with patch.object(release,"git_read",return_value=""),self.assertRaises(RuntimeError):
             release.reuse_current(root,opener,profile="lite-434")
 
+    def advanced_434_catalog(self):
+        """Model a v5 installer reading a v6 OTA catalog without live downloads."""
+        root, binary, manifest, original = self.current_434_fixture()
+        url = "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-catalog/firmware-catalog.json"
+        index = json.loads(original(url, 65536))
+        latest = index["hardware_releases"]["lite-434"]
+        key = ("lite-434", latest["version"], latest["revision"], latest["public_version"])
+        self.assertIn(key, release.HACS_TEMPLATES)
+        # Use the fixture's asset hashes. Only the v5 URLs exist in the
+        # fixture, so accidentally following a v6 URL also fails this test.
+        pins = {field: (latest[field]["size"], latest[field]["sha256"])
+                for field in ("manifest", "image")}
+        self.enterContext(patch.dict(release.HACS_TEMPLATES, {key: pins}))
+        latest.update(version="2026.11.24-ui25-434charge6", revision=9, public_version=6)
+        latest["release_url"] = latest["release_url"].replace("-v5", "-v6")
+        for field in ("manifest", "image"):
+            latest[field]["url"] = latest[field]["url"].replace("-v5/", "-v6/")
+        self.enterContext(patch.object(release, "git_read", return_value=""))
+
+        def read(path, maximum):
+            return json.dumps(index).encode() if path == url else original(path, maximum)
+
+        return root, binary, manifest, read
+
+    def test_newer_ota_catalog_keeps_the_exact_installer_pair(self):
+        root, binary, manifest, read = self.advanced_434_catalog()
+        self.assertTrue(release.reuse_current(root, read, profile="lite-434"))
+        output = root / "custom_components/qingping_esphome/firmware"
+        self.assertEqual((output / "lite-434-template.bin").read_bytes(), binary)
+        self.assertEqual((output / "lite-434-template.json").read_bytes(), manifest)
+
+    def test_damaged_historical_asset_never_falls_through_to_compilation(self):
+        root, _, _, read = self.advanced_434_catalog()
+
+        def damaged(path, maximum):
+            data = read(path, maximum)
+            return bytes([data[0] ^ 1]) + data[1:] if path.endswith(".bin") else data
+
+        with self.assertRaisesRegex(RuntimeError, "Published firmware image differs"):
+            release.reuse_current(root, damaged, profile="lite-434")
+        self.assertFalse((root / "custom_components/qingping_esphome/firmware").exists())
+
     def current_fixture(self):
         root=Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         version="2026.11.07-ui25-profile1"
