@@ -1,3 +1,23 @@
+## 0.3.15 – Monitor 1 device updates and Lite template packaging
+
+### English
+
+- Monitor 1 (S8 and SCD40) keeps **Firmware** on the existing ESPHome
+  device. The old, empty device disappears after the monitor connects.
+- The installer again includes the original published Lite 4.3.4 version 5
+  template. The 0.3.14 build recompiled it from the same source when the
+  OTA catalog moved to version 6. Updating the integration leaves device
+  firmware unchanged.
+
+### Русский
+
+- У Monitor 1 (S8 и SCD40) строка **Прошивка** остаётся в карточке
+  ESPHome. После подключения датчика прежняя пустая карточка исчезает.
+- В установщике снова используется опубликованный шаблон версии 5
+  для Lite 4.3.4. При сборке 0.3.14 он был заново скомпилирован из тех же
+  исходников, поскольку в каталоге уже была версия 6. Обновление
+  интеграции не меняет прошивку устройств.
+
 ## 0.3.14 – Monitor 1 firmware on the ESPHome device
 
 ### English

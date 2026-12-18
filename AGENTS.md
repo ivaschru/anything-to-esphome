@@ -1509,6 +1509,10 @@ separate even though the HACS wizard is shared.
   factory route is selectable. Prepare it with prepare_release_template.py
   --profile lite-434, reusing the exact immutable source-matched pair; never
   rebuild another timestamp under a published version or fall back to Lite.
+  When OTA advances beyond the embedded version, retain the original asset
+  sizes and hashes in HACS_TEMPLATES outside the source digest. Exercise
+  test_release_template.py with a newer catalog and compare the release ZIP
+  against the immutable firmware tag before announcing a HACS release.
   Package validation requires its profile/stock/hardware/policy/hash/source.
 - Installer-only releases use `python tools/prepare_release_template.py` to
   retain v0.1.3 legacy pins and reuse newer immutable pairs only with matching
