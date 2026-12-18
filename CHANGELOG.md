@@ -6,6 +6,8 @@
   every hour. While offline the clock keeps running locally. The existing
   Moscow display zone is unchanged. Install from version 2 using the
   [two private builds](docs/MONITOR1_RELEASES.md).
+- Home Assistant can verify both live guardian channels after the reboot.
+  The status now reports their heartbeat progress separately from session IDs.
 
 ### Русский
 
@@ -13,6 +15,8 @@
   Без связи они продолжают идти по местным часам прибора. Московское
   время сохранено. Для обновления с версии 2 нужны
   [обе частные сборки](ports/monitor1/README.md#обновление-установленного-monitor-1-из-home-assistant).
+- После перезагрузки Home Assistant проверяет работу двух процессов
+  наблюдения по счётчикам сигналов. Номера сеансов передаются отдельно.
 
 ## 0.3.13 – Monitor 1 USB diagnostics
 

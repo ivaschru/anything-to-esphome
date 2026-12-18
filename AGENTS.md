@@ -45,6 +45,10 @@
   bridge and independent SCD40 v2 release stay outside this change. Publish
   only --profile monitor1-s8 and verify the hourly interval in generated
   ESPHome code. Keep hardware verification separate from the source release.
+- The HA Monitor 1 installer checks two increasing guardian_generations
+  samples within one native session. Report actual sent PULSE sequences
+  from both current peers. Preserve fixed HELLO generations separately as
+  guardian_session_generations. Never advance progress on status reads.
 - Monitor 1 source release notices use the existing catalog refresh and the
   cached identity, project name and version of a connected ESPHome entry.
   Preserve the separate S8 and SCD40 source lines. Report releases on the

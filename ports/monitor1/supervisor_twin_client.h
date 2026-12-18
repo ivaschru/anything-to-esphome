@@ -66,6 +66,9 @@ class TwinClient {
         now-last_pulse_>=1500 || !parents_current_())return false;
     out=guardians_;return true;
   }
+  std::array<uint64_t,2> pulse_sequences() const {
+    return {clients_[0].last_pulse_sequence(),clients_[1].last_pulse_sequence()};
+  }
   std::array<uint64_t,2> generations() const {
     return {clients_[0].generation(),clients_[1].generation()};
   }

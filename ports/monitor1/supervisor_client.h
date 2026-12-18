@@ -43,7 +43,13 @@ class ChannelClient {
     if(kind!=Kind::PULSE && kind!=Kind::OTA_PROGRESS)return fault_();
     if((kind==Kind::PULSE && argument) || argument>100000)return fault_();
     Frame request;
-    return send_(kind,argument,request);
+    if(!send_(kind,argument,request))return false;
+    // HELLO assigns a session ID once. HA needs evidence that each guardian
+    // channel is still carrying fresh pulses in that same session. Retain the
+    // actual sequence of the latest successful PULSE send. PULSE is one-way,
+    // so this is transmission evidence, never a claimed acknowledgement.
+    if(kind==Kind::PULSE)last_pulse_sequence_=request.sequence;
+    return true;
   }
   bool request(Kind kind) {
     switch(kind) {
@@ -59,12 +65,13 @@ class ChannelClient {
   bool faulted() const {return faulted_;}
   bool awaiting_exec_or_exit() const {return waiting_;}
   uint64_t generation() const {return generation_;}
+  uint64_t last_pulse_sequence() const {return last_pulse_sequence_;}
   Receive last_receive() const{return last_receive_;}
 
  private:
   int fd_{-1};pid_t guardian_{-1};uid_t user_{0};
   bool attempted_{false},hello_attempted_{false},ready_{false},faulted_{false},waiting_{false};
-  uint64_t generation_{0},sequence_{0};
+  uint64_t generation_{0},sequence_{0},last_pulse_sequence_{0};
   Receive last_receive_{Receive::EMPTY};
   bool fault_() {faulted_=true;return false;}
   bool send_(Kind kind,uint64_t argument,Frame &sent) {
