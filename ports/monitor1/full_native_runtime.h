@@ -11,6 +11,7 @@
 #include "native_wifi_transaction.h"
 #include "esphome/components/cgs1_panel/cgs1_panel.h"
 #include "esphome/components/json/json_util.h"
+#include <ctime>
 #include <sys/resource.h>
 
 namespace cgs1_full {
@@ -106,13 +107,30 @@ inline void report(JsonObject root,esphome::cgs1_panel::Panel &panel) {
   root["pm_enabled"]=pm.enabled();root["pm_control_available"]=pm.available();
   root["pm_warming"]=pm.warming();root["native_sha256"]=self_digest();
   root["pm_acknowledged_stores"]=pm.acknowledged_stores();
-  const auto generations=bootstrap.client().generations();
-  auto peers=root["guardian_generations"].to<JsonArray>();for(auto value:generations)peers.add(value);
+  // HA verifies two increasing samples of guardian_generations after boot.
+  // A HELLO generation is constant until exec. Keep it separately and report
+  // real per-peer pulse progress only for the current, healthy process pair.
+  // Reading status never sends a pulse or advances either counter.
+  auto &client=bootstrap.client();
+  auto sessions=root["guardian_session_generations"].to<JsonArray>();
+  for(auto value:client.generations())sessions.add(value);
+  std::array<cgs1_supervisor::ProcessStamp,2> current{};
+  auto peers=root["guardian_generations"].to<JsonArray>();
+  if(client.current_ready_peers(current))
+    for(auto value:client.pulse_sequences())peers.add(value);
+  else
+    root["connected_guardians"]=false;
   root["restart_pending"]=restart.pending();
   root["durable_state"]=durable_state.ready();root["preferences_restored"]=durable_state.restored();
   root["preferences_checkpoints"]=durable_state.checkpoints();
   root["pm_choice_present"]=durable_state.pm_choice_present();
   if(durable_state.pm_choice_present())root["pm_choice_enabled"]=durable_state.pm_choice_enabled();
+#ifdef USE_HOMEASSISTANT_TIME
+  // Report the same wall clock used by the panel. Comparing it with HA
+  // checks the actual result even if the kernel rejected a clock write.
+  // Age and supervision deadlines must stay on the monotonic clock.
+  root["wall_time_unix"] = static_cast<int64_t>(std::time(nullptr));
+#endif
   root["native_age_ms"]=cgs1_supervisor::clock_ms()-started_at;
   struct stat executable{};
   if(!::stat("/proc/self/exe",&executable)) {

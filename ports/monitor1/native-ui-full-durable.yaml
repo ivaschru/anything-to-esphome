@@ -3,6 +3,15 @@
 # Apply prepare_host_checked_preferences.py --apply in the pinned venv first.
 packages:
   full: !include native-ui-full.yaml
+# The panel reads the Linux wall clock via localtime_r(). ESPHome requests
+# the UTC epoch at API connection and again every hour while HA is online.
+# Keep the existing MSK-3 display zone independent of the build machine.
+# No external NTP service or additional HA entity is needed.
+time:
+  - platform: homeassistant
+    id: panel_clock
+    timezone: Europe/Moscow
+    update_interval: 1h
 substitutions:
   durable_full_state: "true"
 esphome:

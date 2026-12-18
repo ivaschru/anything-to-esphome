@@ -1,6 +1,22 @@
 # Monitor 1 runtime releases
 
-Version 1 has separate `monitor1-s8` (CO2 type 2) and `monitor1-scd40` (type 3)
+## S8 runtime 3
+
+The full UI synchronizes the Linux clock through the encrypted ESPHome API
+when Home Assistant connects and every hour thereafter. During an outage,
+the clock runs locally until the next connection. The display stays on
+Moscow time (UTC+3). Compare `wall_time_unix` in `full_native_status` with
+the current Unix timestamp after HA reconnects. This reports the clock
+used by the display, independently of the monotonic uptime counter.
+
+For a manual update, prepare the exact [S8 version 2](https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-s8-v2)
+and [S8 version 3](https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-s8-v3)
+builds under `2/` and `3/` on Home Assistant. Select **Install** on the
+existing device's update entity. SCD40 remains on its own version 2.
+
+## Hardware profiles
+
+Monitor 1 has separate `monitor1-s8` (CO2 type 2) and `monitor1-scd40` (type 3)
 lines for RK3128 / ARMv7 / factory `4.1.8_0287`. Each immutable data tag holds
 `monitor1-runtime-source.tar.gz`, `release.json` and build instructions.
 
@@ -35,15 +51,15 @@ private bundle for USB recovery when the bridge does not respond. See the
 From a clean archive of a reviewed committed source:
 
 ```sh
-python tools/publish_monitor1.py --profile both --source-commit <full-source-SHA>
+python tools/publish_monitor1.py --profile monitor1-s8 --source-commit <full-source-SHA>
 # Review the exact source/profile/package hashes before the authorized write:
-python tools/publish_monitor1.py --profile both --source-commit <full-source-SHA> --publish
+python tools/publish_monitor1.py --profile monitor1-s8 --source-commit <full-source-SHA> --publish
 ```
 
 `--profile monitor1-s8` or `monitor1-scd40` publishes one line. Default is a dry
-run. A publication adds create-only tags `firmware-monitor1-s8-v1` and/or
-`firmware-monitor1-scd40-v1` plus a catalog CAS in one atomic Git push. Existing
-identical publication reconciles; changed bytes at version 1 refuse. A later
+run. A publication adds create-only tags `firmware-monitor1-s8-v3` and/or
+`firmware-monitor1-scd40-v2` plus a catalog CAS in one atomic Git push. Existing
+identical publication reconciles; published versions cannot change. A later
 source change needs the next public number in `ports/monitor1/release-versions.json`.
 Never retry a lost push blindly: read refs and original intent first.
 

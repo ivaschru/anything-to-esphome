@@ -98,6 +98,12 @@ def manifest(root, revision, profile, package):
             raise ValueError("The update candidate builder is missing")
         limitations = [*LIMITATIONS]
         limitations[1] = "HA installation requires an administrator and the exact previous and target private builds."
+    features = ["Full ESPHome interface", "CO2, temperature, humidity and tVOC",
+                "PM control", "Persistent settings", "English/Russian UI", "Guarded factory return"]
+    # A release catalog can contain different generations of the two ports.
+    # Only advertise the clock source on the line that actually enables it.
+    if profile == "monitor1-s8" and version >= 3:
+        features.append("Panel clock sync with Home Assistant on connection and every hour")
     return {
         "format": FORMAT, "profile": profile, "public_version": version,
         "package_family": "cgs1-linux-armv7-full-runtime",
@@ -118,8 +124,7 @@ def manifest(root, revision, profile, package):
                           "exact_release_build_hardware_tested": False,
                           "initial_installation_ready": False,
                           "automatic_update_ready": False},
-        "features": ["Full ESPHome interface", "CO2, temperature, humidity and tVOC",
-                     "PM control", "Persistent settings", "English/Russian UI", "Guarded factory return"],
+        "features": features,
         "limitations": limitations,
     }
 

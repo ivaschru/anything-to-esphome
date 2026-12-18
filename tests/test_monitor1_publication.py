@@ -90,6 +90,20 @@ class RuntimePublicationTests(unittest.TestCase):
             self.assertEqual(item['build']['entry'], 'ports/monitor1/build_update_candidate.py')
         with self.assertRaises(ValueError):publisher.manifest(self.root,self.source,'lite-mcu421',self.package)
 
+    def test_clock_feature_is_specific_to_the_s8_release(self):
+        for item in self.values:
+            advertised = any("clock sync" in feature for feature in item["features"])
+            self.assertEqual(advertised, item["profile"] == "monitor1-s8")
+        # A previous build reconstructed from its own archived version file
+        # must retain its old feature list even when the publisher is newer.
+        path = self.root / "ports/monitor1/release-versions.json"
+        lines = json.loads(path.read_text())
+        lines["profiles"]["monitor1-s8"]["public_version"] = 2
+        path.write_text(json.dumps(lines))
+        previous = self.commit()
+        old = publisher.manifest(self.root, previous, "monitor1-s8", publisher.public_source(self.root, previous))
+        self.assertFalse(any("clock sync" in feature for feature in old["features"]))
+
     def test_atomic_two_profile_publication_and_idempotent_readback(self):
         result = self.publish()
         self.assertEqual(result['state'],'published')
