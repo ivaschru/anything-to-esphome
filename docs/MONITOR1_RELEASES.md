@@ -1,5 +1,16 @@
 # Monitor 1 runtime releases
 
+## Where to find Firmware in Home Assistant
+
+With Anything to ESPHome 0.3.14 or later, open the Monitor 1 device under
+**Settings → Devices & services → ESPHome**. Both S8 and SCD40 use that
+device for the **Firmware** update entity. Allow up to one minute after
+the monitor reconnects. Existing entity IDs and custom names are preserved.
+
+Anything to ESPHome still handles the catalog, private builds and manual
+installation. Keep the integration installed. Moving the control does not
+install firmware or change the device's network settings.
+
 ## S8 runtime 3
 
 The full UI synchronizes the Linux clock through the encrypted ESPHome API
