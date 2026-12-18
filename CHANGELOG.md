@@ -1,3 +1,19 @@
+## Monitor 1 S8 – runtime 3
+
+### English
+
+- The panel now gets the time from Home Assistant on API connection and
+  every hour. While offline the clock keeps running locally. The existing
+  Moscow display zone is unchanged. Install from version 2 using the
+  [two private builds](docs/MONITOR1_RELEASES.md).
+
+### Русский
+
+- Часы на экране сверяются с Home Assistant при подключении и каждый час.
+  Без связи они продолжают идти по местным часам прибора. Московское
+  время сохранено. Для обновления с версии 2 нужны
+  [обе частные сборки](ports/monitor1/README.md#обновление-установленного-monitor-1-из-home-assistant).
+
 ## 0.3.13 – Monitor 1 USB diagnostics
 
 ### English

@@ -1,19 +1,19 @@
 # Air Monitor 1 / CGS1
 
-## Версия 1: S8 и SCD40
+## Версии для S8 и SCD40
 
-Два независимых выпуска полного runtime:
-[Monitor 1 / S8 1](https://github.com/ivaschru/qingping-esphome/tree/firmware-monitor1-s8-v1)
-и [Monitor 1 / SCD40 1](https://github.com/ivaschru/qingping-esphome/tree/firmware-monitor1-scd40-v1).
-Каждый закрепляет исходники, CO₂-профиль, сборщик и номер версии. Для Linux
-это **комплект исходников для локальной персональной сборки**, а не общий BIN:
-ELF с ключом API и идентичностью прибора остаются частными. Исходный QtCore
-нужен от самого прибора, в выпуск он не включается. Готовых ELF для скачивания
-или автоматического обновления из HA в этом выпуске нет.
+В [версии 3 для S8](https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-s8-v3)
+часы экрана получают время от Home Assistant по защищённому API при
+подключении и каждый час. При потере связи часы продолжают идти автономно
+до следующего подключения. Часовой пояс остаётся московским (UTC+3).
+Для проверки сравните `wall_time_unix` из `full_native_status` с текущей
+меткой времени Unix. Для [SCD40](https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-scd40-v2)
+сохраняется версия 2.
 
-Экспериментальный USB-мастер входит в HACS. Для установленной версии 1
-обновление на версию 2 доступно из Home Assistant после подготовки частного
-комплекта. Подробности – [публикация Monitor 1](../../docs/MONITOR1_RELEASES.md).
+В каждом выпуске закреплены исходники, профиль CO₂, сборщик и номер версии.
+Для персональной сборки нужен исходный QtCore прибора. В открытом доступе
+нет QtCore, ключа API или персональных программ. Экспериментальный USB-мастер
+входит в HACS. [Порядок публикации](../../docs/MONITOR1_RELEASES.md)
 
 ## Обновление установленного Monitor 1 из Home Assistant
 
@@ -32,12 +32,12 @@ ELF с ключом API и идентичностью прибора остаю�
 ```text
 .storage/qingping_esphome_monitor1_updates/021122334455/
     profile.json
-    1/
+    2/
         result.json
         bridge-program
         native-program
         guardian-program
-    2/
+    3/
         result.json
         bridge-program
         native-program

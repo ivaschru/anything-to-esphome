@@ -11,6 +11,7 @@
 #include "native_wifi_transaction.h"
 #include "esphome/components/cgs1_panel/cgs1_panel.h"
 #include "esphome/components/json/json_util.h"
+#include <ctime>
 #include <sys/resource.h>
 
 namespace cgs1_full {
@@ -113,6 +114,12 @@ inline void report(JsonObject root,esphome::cgs1_panel::Panel &panel) {
   root["preferences_checkpoints"]=durable_state.checkpoints();
   root["pm_choice_present"]=durable_state.pm_choice_present();
   if(durable_state.pm_choice_present())root["pm_choice_enabled"]=durable_state.pm_choice_enabled();
+#ifdef USE_HOMEASSISTANT_TIME
+  // Report the same wall clock used by the panel. Comparing it with HA
+  // checks the actual result even if the kernel rejected a clock write.
+  // Age and supervision deadlines must stay on the monotonic clock.
+  root["wall_time_unix"] = static_cast<int64_t>(std::time(nullptr));
+#endif
   root["native_age_ms"]=cgs1_supervisor::clock_ms()-started_at;
   struct stat executable{};
   if(!::stat("/proc/self/exe",&executable)) {

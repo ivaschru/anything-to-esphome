@@ -2,6 +2,10 @@
 esphome:
   includes:
     - scd40_kernel.h
+# The independent SCD40 v2 line keeps its existing clock behavior until
+# time sync is released for that hardware profile.
+time:
+  - id: !remove panel_clock
 uart:
   - id: !remove s8_uart
 sensor:

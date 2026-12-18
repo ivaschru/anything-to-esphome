@@ -39,6 +39,12 @@
   directory to avoid stale Home Assistant service worker responses. Resolve
   the embedded USB wizard HTML and modules under that same versioned directory.
   Retain the unversioned static route for existing clients.
+- Monitor 1 S8 runtime v3 uses ESPHome Home Assistant time in the durable
+  native profile. The panel and full_native_status.wall_time_unix read the
+  Linux wall clock. Keep all supervision deadlines monotonic. The stock
+  bridge and independent SCD40 v2 release stay outside this change. Publish
+  only --profile monitor1-s8 and verify the hourly interval in generated
+  ESPHome code. Keep hardware verification separate from the source release.
 - Monitor 1 source release notices use the existing catalog refresh and the
   cached identity, project name and version of a connected ESPHome entry.
   Preserve the separate S8 and SCD40 source lines. Report releases on the

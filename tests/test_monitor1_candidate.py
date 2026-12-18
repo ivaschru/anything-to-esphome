@@ -27,6 +27,16 @@ def profile():
 
 
 class CandidateTests(unittest.TestCase):
+    def test_s8_clock_uses_ha_only_in_the_native_runtime(self):
+        # The release job runs without the ESPHome SDK. Check the package
+        # boundary here and exercise actual code generation in the ARM build.
+        durable = (PORT / "native-ui-full-durable.yaml").read_text()
+        self.assertIn("time:\n  - platform: homeassistant\n    id: panel_clock\n"
+                      "    timezone: Europe/Moscow\n    update_interval: 1h", durable)
+        self.assertIn("time:\n  - id: !remove panel_clock", (PORT / "profiles/co2-scd40.yaml").read_text())
+        for base in ("stock-bridge-release.yaml", "native-ui-full.yaml", "native-ui-shared.yaml"):
+            self.assertNotIn("platform: homeassistant\n    id: panel_clock", (PORT / base).read_text())
+
     def test_numbered_full_bundle_identity_is_hardware_specific_and_shared_by_modes(self):
         versions = json.loads((PORT / "release-versions.json").read_text())["profiles"]
         for co2_type, expected in ((2,"monitor1-s8"),(3,"monitor1-scd40")):
