@@ -77,7 +77,7 @@
         "esphome": "2026.10.1",
         "private_profile_required": true,
         "private_stock_qt_required": true,
-        "source_ref": "3c5363f6ee72f0b3b314b734a796ab894d6bd136",
+        "source_ref": "295dbe79bc0bbd53b4d9a140b540086d6bec193e",
         "ziglang": "0.14.1"
       },
       "delivery": "source-build-private-profile",
@@ -87,7 +87,8 @@
         "PM control",
         "Persistent settings",
         "English/Russian UI",
-        "Guarded factory return"
+        "Guarded factory return",
+        "Panel clock sync with Home Assistant on connection and every hour"
       ],
       "format": "qingping-monitor1-runtime-source-v1",
       "hardware": {
@@ -106,21 +107,21 @@
       ],
       "package_family": "cgs1-linux-armv7-full-runtime",
       "profile": "monitor1-s8",
-      "public_version": 2,
+      "public_version": 3,
       "qualification": {
         "automatic_update_ready": false,
         "exact_release_build_hardware_tested": false,
         "existing_private_runtime_tested": true,
         "initial_installation_ready": false
       },
-      "release_url": "https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-s8-v2",
+      "release_url": "https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-s8-v3",
       "source": {
-        "sha256": "36f7a0ee7d05d5e9ae21082cf750abddaf3526c1bd965a4524f4206774bb31dc",
-        "size": 1008298,
-        "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-s8-v2/monitor1-runtime-source.tar.gz"
+        "sha256": "ebc3893ab0631a6bd2aa925dbb01c0f447134c0feb37d15ef66c9c61626ec06a",
+        "size": 1009066,
+        "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-s8-v3/monitor1-runtime-source.tar.gz"
       },
-      "source_commit": "3c5363f6ee72f0b3b314b734a796ab894d6bd136",
-      "source_url": "https://github.com/ivaschru/anything-to-esphome/tree/3c5363f6ee72f0b3b314b734a796ab894d6bd136"
+      "source_commit": "295dbe79bc0bbd53b4d9a140b540086d6bec193e",
+      "source_url": "https://github.com/ivaschru/anything-to-esphome/tree/295dbe79bc0bbd53b4d9a140b540086d6bec193e"
     },
     "monitor1-scd40": {
       "build": {
