@@ -43,7 +43,7 @@ class CatalogTests(unittest.TestCase):
     def test_ha_error_and_entity_translations_cover_every_fixed_update_code(self):
         codes = {"firmware_admin_required", "firmware_update_failed"}
         root = ROOT / "custom_components/qingping_esphome"
-        for filename in ("firmware_catalog.py", "firmware_update.py", "native_ota.py"):
+        for filename in ("firmware_catalog.py", "firmware_update.py", "native_ota.py", "monitor1_install.py"):
             tree = ast.parse((root / filename).read_text())
             for node in ast.walk(tree):
                 if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
@@ -248,6 +248,28 @@ class EncryptedOTATests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.received, self.image)
         self.assertEqual(self.peer_errors, [])
         self.assertEqual(self.calls, 1)
+
+    async def test_only_bridge_acks_extend_the_transfer_deadline(self):
+        from test_monitor1_install import arm
+        original = asyncio.Timeout.reschedule
+        for bridge in (False, True):
+            self.host_image = bridge
+            if bridge:
+                self.image = arm(42) + b"x" * 18000
+            self.received = b""
+            renewed = []
+
+            def record(timer, when):
+                # Ignore the initial __aenter__ scheduling. Count only budget
+                # renewals after a peer has acknowledged a complete chunk.
+                if timer.when() != when and when is not None:
+                    renewed.append(when)
+                original(timer, when)
+
+            with patch.object(asyncio.Timeout, "reschedule", record):
+                await self.upload()
+            self.assertEqual(self.received, self.image)
+            self.assertEqual(len(renewed), 3 if bridge else 0)
 
     async def test_bridge_rejects_unexpected_password_challenge(self):
         from test_monitor1_install import arm

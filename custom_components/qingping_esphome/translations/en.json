@@ -114,6 +114,9 @@
     "monitor1_update_pending_review": {
       "message": "An earlier Monitor 1 attempt is recorded. Check the device and the saved attempt first."
     },
+    "monitor1_update_pm_unavailable": {
+      "message": "Monitor 1 is waiting for stock PM control. No firmware was sent. Wait for PM control to become available, then select Install again."
+    },
     "monitor1_update_pm_helper_changed": {
       "message": "The new bundle requires a different stock PM helper. Prepare a bundle for the installed helper."
     },

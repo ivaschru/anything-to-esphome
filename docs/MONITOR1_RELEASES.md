@@ -57,6 +57,23 @@ bundle when the exact stock-side bridge is reachable. Keep the original
 private bundle for USB recovery when the bridge does not respond. See the
 [preparation and installation steps](../ports/monitor1/README.md#обновление-установленного-monitor-1-из-home-assistant).
 
+### Continuing after a stock PM delay
+
+Starting with Anything to ESPHome 0.3.16, the installer waits for **PM control
+available** after returning to the factory display. The PM switch may stay
+off. A slow Monitor 1 transfer continues while the bridge acknowledges data.
+
+If a previous install stopped at this check, leave the monitor powered on.
+Update the integration in HACS, restart Home Assistant Core and wait for
+ESPHome to reconnect. Open **Firmware** on the monitor's existing ESPHome
+device. **Install** becomes available when the original session still shows
+the matching interruption. Select it once to continue. Only an administrator
+can start the transfer. Discovery and Core restart do not start an update.
+
+If the previous attempt still needs review, keep the private bundles and
+update history intact. A different failure, an uncertain transfer or a
+different target release requires separate diagnosis.
+
 ## Publication
 
 From a clean archive of a reviewed committed source:

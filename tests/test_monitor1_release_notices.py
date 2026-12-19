@@ -84,6 +84,14 @@ class Monitor1UpdateTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HomeAssistantError):
                 await entity.async_install("8", False)
             installer.install.assert_not_awaited()
+            # A confirmed interruption retains the old display version
+            # while granting the same manual action, with no background OTA.
+            installer.status.return_value = (True, "1")
+            await entity._check_candidate()
+            self.assertTrue(entity.supported_features & UpdateEntityFeature.INSTALL)
+            self.assertIn("continue", entity.release_summary)
+            self.assertEqual(entity.installed_version, "1")
+            installer.install.assert_not_awaited()
             await entity.async_install("2", False)
         self.assertEqual(installer.install.await_args.args[:4], (mac, monitor, release, entry))
         self.assertEqual(entity.installed_version, "2")

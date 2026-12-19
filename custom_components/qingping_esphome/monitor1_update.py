@@ -118,7 +118,8 @@ def track_monitor1_updates(hass, entry, coordinator, async_add_entities, install
         if new:
             async_add_entities(new)
 
-    # Discovery and registry migration never contact a monitor or run OTA.
+    # Inventory and registry binding use cached device data. A pending
+    # pre-transfer check may read status over HA's existing connection.
     entry.async_on_unload(async_track_time_interval(hass, reconcile, timedelta(minutes=1)))
     reconcile()
 
@@ -165,9 +166,11 @@ class Monitor1FirmwareUpdate(UpdateEntity):
         self._attr_release_url = release.release_url if release else None
         prepared = self._prepared == (self._monitor, release) and release is not None
         self._attr_supported_features = UpdateEntityFeature.RELEASE_NOTES
-        if prepared and not self._pending_version:
+        if prepared:
             self._attr_supported_features |= UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
         self._attr_release_summary = (
+            "Select Install to recheck the monitor and continue the interrupted update."
+            if prepared and self._pending_version else
             "A previous installation needs review." if self._pending_version else
             "Private firmware is prepared for installation." if prepared else
             "A private build is required for this Monitor 1 source release." if release else None)
@@ -194,7 +197,7 @@ class Monitor1FirmwareUpdate(UpdateEntity):
     async def _check_candidate(self):
         observed = self._monitor, self.release
         try:
-            ready, pending = await self.installer.status(self.mac, *observed)
+            ready, pending = await self.installer.status(self.mac, *observed, lookup=self._esphome_entry)
         except Exception:
             ready, pending = False, self._pending_version
         if self._listening and not self._active_version and observed == (self._monitor, self.release):
@@ -222,7 +225,7 @@ class Monitor1FirmwareUpdate(UpdateEntity):
 
     async def async_update(self):
         await self.coordinator.async_request_refresh()
-        if self.installer and self._pending_version and self._monitor and not self._active_version:
+        if self.installer and self._pending_version and not self._prepared and self._monitor and not self._active_version:
             esphome = self._esphome_entry(self._monitor)
             try:
                 if await self.installer.reconcile(self.mac, self._monitor, esphome):
@@ -271,6 +274,7 @@ class Monitor1FirmwareUpdate(UpdateEntity):
 
         try:
             await self.installer.install(self.mac, monitor, release, esphome, progress)
+            self._pending_version = None
             self._monitor = ConnectedMonitor(monitor.profile, str(release.public_version))
         except FirmwareError as error:
             raise HomeAssistantError(translation_domain="qingping_esphome", translation_key=str(error)) from None

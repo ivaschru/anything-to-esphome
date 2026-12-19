@@ -1,3 +1,27 @@
+## 0.3.16 – Resume Monitor 1 updates after a delayed PM startup
+
+### English
+
+- Monitor 1 waits for the factory app to regain control of the particle
+  sensor. You can leave particle measurement off.
+- If an earlier update stopped at this check, keep the monitor powered on.
+  Update the integration, restart Home Assistant and open **Firmware** on
+  the ESPHome device. Once the interruption is confirmed, select **Install**
+  to continue. The firmware update starts only on your request.
+- Slow Monitor 1 transfers can run longer than five minutes while the
+  device keeps acknowledging data.
+
+### Русский
+
+- Теперь установщик Monitor 1 ждёт, пока заводское приложение получит
+  управление датчиком частиц. Включать измерение частиц не нужно.
+- Если обновление остановилось на этом этапе, оставьте монитор включённым.
+  Обновите интеграцию, перезапустите Home Assistant и откройте **Прошивку**
+  в карточке ESPHome. Когда интеграция подтвердит причину остановки,
+  нажмите **Установить**. Прошивка обновится только по вашей команде.
+- Передача прошивки Monitor 1 может длиться дольше пяти минут, пока
+  устройство подтверждает приём данных.
+
 ## 0.3.15 – Monitor 1 device updates and Lite template packaging
 
 ### English
