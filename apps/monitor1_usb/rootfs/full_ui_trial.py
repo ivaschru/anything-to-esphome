@@ -113,7 +113,7 @@ def validate_upload(expected, bridge_sha, boot, job, images):
             raise FullUiTrialError("usb_full_ui_trial_unverified")
 
 
-async def preflight_upload(client, services, expected, bridge_sha, boot):
+async def preflight_upload(client, services, expected, bridge_sha, boot, *, inspect=None):
     status = await rpc(client, services, "full_runtime_status", {})
     exact_artifacts(status, expected)
     if (status.get("job") != "" or type(status.get("phase")) is not int or status["phase"] != 0 or
@@ -123,7 +123,15 @@ async def preflight_upload(client, services, expected, bridge_sha, boot):
             any(type(row.get("offset")) is not int or row["offset"] != 0 or row.get("verified") is not False
                 for row in status["artifacts"])):
         raise FullUiTrialError("usb_full_ui_trial_unverified")
-    capture = await rpc(client, services, "full_runtime_inspect_start", {})
+    await confirm_stock(client, services, bridge_sha, boot, inspect)
+
+
+async def confirm_stock(client, services, bridge_sha, boot, inspect):
+    # The HA update path can wait for a transient display/PM refusal. USB
+    # trial admission retains its original single read. Both require the
+    # same complete read-only evidence from the exact bridge and boot.
+    capture = (await inspect(client, services) if inspect is not None
+               else await rpc(client, services, "full_runtime_inspect_start", {}))
     if (capture.get("ok") is not True or capture.get("read_only") is not True or
             capture.get("process_signals_exposed") is not False or capture.get("network_mutations_exposed") is not False or
             capture.get("boot_id") != boot or capture.get("bridge_sha256") != bridge_sha):
@@ -166,7 +174,7 @@ async def upload_pair(client, services, job, images, offsets, verified, checked)
         checked(body)
 
 
-async def save_update_pair(client, listed, expected, bridge_sha, boot, job, images):
+async def save_update_pair(client, listed, expected, bridge_sha, boot, job, images, *, inspect=None):
     """Save the matched pair over an existing authenticated stock connection.
 
     The caller owns Noise identity and the durable attempt. A lost save ACK
@@ -180,11 +188,19 @@ async def save_update_pair(client, listed, expected, bridge_sha, boot, job, imag
 
     def checked(body):
         check_upload(expected, job, offsets, verified, body)
+        # A private pair can require thousands of serial RPCs. Renew only
+        # after a matching ACK. Each RPC still has its own 15s deadline and
+        # the finite image size bounds the number of requests.
+        budget.reschedule(asyncio.get_running_loop().time() + 360)
 
     try:
-        await preflight_upload(client, services, expected, bridge_sha, boot)
-        async with asyncio.timeout(360):
+        await preflight_upload(client, services, expected, bridge_sha, boot, inspect=inspect)
+        async with asyncio.timeout(360) as budget:
             await upload_pair(client, services, job, images, offsets, verified, checked)
+            # Recheck before the single durable save. A long transfer may
+            # outlast the display inventory taken before the first chunk.
+            if inspect is not None:
+                await confirm_stock(client, services, bridge_sha, boot, inspect)
             try:
                 await rpc(client, services, SAVE_SERVICE,
                           {"job": job, "expected_boot": boot, "expected_bridge": bridge_sha})

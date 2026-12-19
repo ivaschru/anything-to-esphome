@@ -7,11 +7,10 @@ import re
 from homeassistant.components.update import UpdateDeviceClass, UpdateEntity, UpdateEntityFeature
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
 from .firmware_catalog import FirmwareError, MONITOR1_CO2_TYPES, Monitor1Release
+from .firmware_device import bind_device, esphome_device
 from .image import mac_normalize
 
 PROJECTS = {f"ivaschru.qingping_{profile.replace('-', '_')}": profile for profile in MONITOR1_CO2_TYPES}
@@ -51,40 +50,6 @@ def connected_monitors(hass):
     return {mac: monitor for mac, monitor in monitors.items() if mac not in ambiguous}
 
 
-def _bind_device(hass, owner, entity, device):
-    """Keep the original update entity and retire its old MAC-only shell."""
-    registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id("update", owner.domain, entity.unique_id)
-    previous = registry.async_get(entity_id) if entity_id else None
-    if previous is not None and previous.config_entry_id != owner.entry_id:
-        # A second installer entry cannot migrate the first one's entity.
-        return False
-
-    # HA accepts an existing device_entry on a helper entity. Passing
-    # DeviceInfo here would create a second device under the installer even
-    # with the exact same MAC. Retain the updater's own platform and ACL.
-    entity.device_entry = device
-    if previous is None or previous.device_id == device.id:
-        return True
-
-    # Move first, even if disabled or renamed. Removing the device first
-    # would delete its entities, losing customizations and history continuity.
-    registry.async_update_entity(entity_id, device_id=device.id)
-    if previous.device_id is None:
-        return True
-    devices = dr.async_get(hass)
-    connection = (dr.CONNECTION_NETWORK_MAC, dr.format_mac(entity.mac))
-    old = devices.async_get_device_by_connection(connection, owner.entry_id)
-    if (old is not None and old.id == previous.device_id
-            and old.connections == {connection} and not old.identifiers
-            and not er.async_entries_for_device(registry, old.id, include_disabled_entities=True)
-            and not dr.async_entries_for_parent_device(devices, old.id)
-            and not any(other.via_device_id == old.id for other in
-                        dr.async_entries_for_config_entry(devices, owner.entry_id))):
-        devices.async_remove_device(old.id)
-    return True
-
-
 def track_monitor1_updates(hass, entry, coordinator, async_add_entities, installer=None):
     entities = {}
 
@@ -95,8 +60,7 @@ def track_monitor1_updates(hass, entry, coordinator, async_add_entities, install
         for mac, (monitor, source) in connected_monitors(hass).items():
             # ESPHome can publish its metadata before it registers the main
             # device. Wait for the next inventory tick instead of inventing one.
-            device = dr.async_get(hass).async_get_device_by_connection(
-                (dr.CONNECTION_NETWORK_MAC, dr.format_mac(mac)), source.entry_id)
+            device = esphome_device(hass, mac, source)
             if device is None:
                 continue
             entity = entities.get(mac)
@@ -105,7 +69,7 @@ def track_monitor1_updates(hass, entry, coordinator, async_add_entities, install
             # ESPHome may have been removed and re-added for the same
             # monitor. Rebind the existing entity without a second offer.
             if entity.device_entry is None or entity.device_entry.id != device.id:
-                if not _bind_device(hass, entry, entity, device):
+                if not bind_device(hass, entry, entity, device):
                     continue
             if mac in missing:
                 missing.remove(mac)
@@ -168,12 +132,25 @@ class Monitor1FirmwareUpdate(UpdateEntity):
         self._attr_supported_features = UpdateEntityFeature.RELEASE_NOTES
         if prepared:
             self._attr_supported_features |= UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
-        self._attr_release_summary = (
-            "Select Install to recheck the monitor and continue the interrupted update."
-            if prepared and self._pending_version else
-            "A previous installation needs review." if self._pending_version else
-            "Private firmware is prepared for installation." if prepared else
-            "A private build is required for this Monitor 1 source release." if release else None)
+        self._attr_release_summary = " / ".join(self._instructions()) if release else None
+
+    def _instructions(self):
+        # Home Assistant renders release notes directly, without applying
+        # translations. Use the same readiness state for both text surfaces.
+        if self._active_version:
+            return ("Update in progress. Keep the monitor powered on.",
+                    "Идёт обновление. Оставьте монитор включённым.")
+        if self._pending_version:
+            if self.supported_features & UpdateEntityFeature.INSTALL:
+                return ("Select Update to recheck the monitor and continue.",
+                        "Нажмите «Обновить», чтобы повторно проверить монитор и продолжить установку.")
+            return ("Check the previous installation before continuing.",
+                    "Перед продолжением проверьте результат предыдущей установки.")
+        if self.supported_features & UpdateEntityFeature.INSTALL:
+            return ("Firmware is ready. Select Update and keep the monitor powered on.",
+                    "Прошивка готова. Нажмите «Обновить» и оставьте монитор включённым.")
+        return ("Build this release with the monitor’s private profile and original Qt files.",
+                "Соберите прошивку из этих исходников с личным профилем монитора и оригинальными файлами Qt.")
 
     @callback
     def observe(self, monitor):
@@ -232,7 +209,7 @@ class Monitor1FirmwareUpdate(UpdateEntity):
                     self._pending_version = None
                     self._changed()
             except Exception:
-                raise HomeAssistantError("The installed Monitor 1 version could not be confirmed") from None
+                raise HomeAssistantError(translation_domain="qingping_esphome", translation_key="monitor1_update_pending_review") from None
 
     def version_is_newer(self, latest_version, installed_version):
         return int(latest_version) > int(installed_version)
@@ -246,7 +223,7 @@ class Monitor1FirmwareUpdate(UpdateEntity):
             except ValueError:
                 continue
         if len(candidates) != 1 or connected_monitors(self.hass).get(self.mac) != (monitor, candidates[0]):
-            raise HomeAssistantError("The connected Monitor 1 identity changed")
+            raise HomeAssistantError(translation_domain="qingping_esphome", translation_key="monitor1_update_identity_changed")
         return candidates[0]
 
     async def async_install(self, version, backup, **kwargs):
@@ -293,5 +270,13 @@ class Monitor1FirmwareUpdate(UpdateEntity):
         release = self.release
         if release is None:
             return ""
-        return ("Build the exact source revision with the monitor's private profile and stock Qt files.\n\n"
-                f"[Monitor 1 source kit]({release.release_url})")
+        english, russian = self._instructions()
+        # Version numbers are independent across the S8 and SCD40 lines.
+        # Only the S8 v3 kit contains this clock change.
+        if self._monitor and self._monitor.profile == "monitor1-s8" and release.public_version == 3:
+            english = ("Version 3 syncs the clock with Home Assistant on connection and every hour. "
+                       + english)
+            russian = ("Версия 3 сверяет часы с Home Assistant при подключении и каждый час. "
+                       + russian)
+        return (f"**English**\n\n{english}\n\n[Monitor 1 source kit]({release.release_url})\n\n"
+                f"**Русский**\n\n{russian}\n\n[Исходники Monitor 1]({release.release_url})")

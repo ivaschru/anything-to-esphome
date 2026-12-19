@@ -90,6 +90,7 @@ class Monitor1UpdateTests(unittest.IsolatedAsyncioTestCase):
             await entity._check_candidate()
             self.assertTrue(entity.supported_features & UpdateEntityFeature.INSTALL)
             self.assertIn("continue", entity.release_summary)
+            self.assertIn("продолжить", await entity.async_release_notes())
             self.assertEqual(entity.installed_version, "1")
             installer.install.assert_not_awaited()
             await entity.async_install("2", False)
@@ -137,7 +138,11 @@ class Monitor1UpdateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(update.device_info)
         self.assertEqual((update.installed_version, update.latest_version, update.state), ("1", "2", "on"))
         self.assertFalse(update.supported_features & UpdateEntityFeature.INSTALL)
-        self.assertIn("firmware-monitor1-s8-v2", await update.async_release_notes())
+        notes = await update.async_release_notes()
+        self.assertIn("firmware-monitor1-s8-v2", notes)
+        self.assertIn("Build", notes)
+        self.assertIn("Соберите", notes)
+        self.assertNotIn("every hour", notes)
         await update.async_update()
         coordinator.async_request_refresh.assert_awaited_once()
 
@@ -190,6 +195,7 @@ class MonitorDeviceTests(unittest.IsolatedAsyncioTestCase):
             return entry
 
         self.owner = await make_entry("qingping_esphome", "qingping_esphome")
+        self.make_entry = make_entry
         self.source = await make_entry("esphome", self.mac)
         self.source.runtime_data = SimpleNamespace(available=True, device_info=DeviceInfo(
             mac_address=self.mac, project_name="ivaschru.qingping_monitor1_s8", project_version="1"))
@@ -272,3 +278,94 @@ class MonitorDeviceTests(unittest.IsolatedAsyncioTestCase):
         update = await self.add_update()
         self.assertEqual(self.registry.async_get(update.entity_id).device_id, device.id)
         self.assertIsNotNone(self.devices.async_get(old.id))
+
+    async def test_clock_and_install_instructions_are_bilingual_and_specific_to_s8_v3(self):
+        from custom_components.qingping_esphome.monitor1_update import ConnectedMonitor, Monitor1FirmwareUpdate
+        from custom_components.qingping_esphome.firmware_catalog import Monitor1Release
+        for profile in ("monitor1-s8", "monitor1-scd40"):
+            release = Monitor1Release(3, "https://example.org/kit", "a" * 40)
+            monitor = ConnectedMonitor(profile, "2")
+            entity = Monitor1FirmwareUpdate(SimpleNamespace(data={profile: release}), self.mac, monitor)
+            for prepared, pending, english, russian in (
+                    (False, None, "Build", "Соберите"), (True, None, "ready", "готова"),
+                    (False, "2", "previous", "предыдущей"), (True, "2", "continue", "продолжить")):
+                entity._prepared = (monitor, release) if prepared else None
+                entity._pending_version = pending
+                entity._refresh()
+                notes = await entity.async_release_notes()
+                self.assertLess(notes.index("English"), notes.index("Русский"))
+                for output in (entity.release_summary, notes):
+                    self.assertLess(output.index(english), output.index(russian))
+                    self.assertEqual("Build" in output, not prepared and not pending)
+                self.assertLessEqual(len(entity.release_summary), 255)
+                for word in ("каждый час", "every hour"):
+                    self.assertEqual(word in notes, profile == "monitor1-s8")
+
+    async def setup_lite(self, profile, native=False):
+        import logging
+        from datetime import timedelta
+        from homeassistant.helpers.entity_platform import EntityPlatform
+        from custom_components.qingping_esphome import update
+
+        mac = self.mac.replace(":", "").upper()
+        self.source.runtime_data = SimpleNamespace(available=False)
+        self.hass.data[self.owner.domain] = SimpleNamespace(
+            records={mac: dict(profile=profile, outcome="auto_adopted", public_version=2,
+                               native_update=native)}, add_record_listener=Mock())
+        release = SimpleNamespace(profile=profile, public_version=6, display_version="6",
+            release_url="https://example.org/lite", version="release", revision=6,
+            summary="Measured mode. / Режим измерения.")
+        coordinator = SimpleNamespace(data={profile: release}, async_refresh=AsyncMock(), async_add_listener=Mock())
+        platform = EntityPlatform(hass=self.hass, logger=logging.getLogger(__name__), domain="update",
+                                  platform_name=self.owner.domain, platform=update,
+                                  scan_interval=timedelta(minutes=1), entity_namespace=None)
+        platform.config_entry = self.owner
+        self.addAsyncCleanup(platform.async_reset)
+        created = []
+        with patch.object(update, "CatalogCoordinator", return_value=coordinator), patch.object(
+                update, "async_track_time_interval") as timer:
+            await update.async_setup_entry(self.hass, self.owner, created.extend)
+            await platform.async_add_entities(created)
+            await self.hass.async_block_till_done()
+            self.reconcile_lite = timer.call_args.args[1]
+            self.reconcile_lite()
+        self.assertEqual(len(created), int(not native))
+        return created[0] if created else None
+
+    def legacy_lite(self):
+        old = self.devices.async_get_or_create(config_entry_id=self.owner.entry_id,
+            connections={self.connection}, identifiers={(self.owner.domain, "021122334455")}, name="Lite")
+        prior = self.registry.async_get_or_create("update", self.owner.domain,
+            "qingping_esphome_021122334455_firmware", config_entry=self.owner, device_id=old.id)
+        return old, self.registry.async_update_entity(prior.entity_id, new_entity_id="update.renamed")
+
+    async def test_offline_lite_moves_renamed_entity_without_touching_router(self):
+        router = self.device(await self.make_entry("openwrt", "router"))
+        old, prior = self.legacy_lite()
+        physical = self.device(self.source)
+        entity = await self.setup_lite("lite")
+        self.assertIsNone(entity.device_info)
+        self.assertEqual(entity.entity_id, prior.entity_id)
+        current = self.registry.async_get(entity.entity_id)
+        self.assertEqual((current.id, current.device_id), (prior.id, physical.id))
+        self.assertIsNone(self.devices.async_get(old.id))
+        self.assertEqual(self.devices.async_get(router.id), router)
+        self.assertIn("Six", entity.release_summary)
+        self.assertIn("Шесть", await entity.async_release_notes())
+
+    async def test_lite_434_late_esphome_binds_without_creating_device(self):
+        from homeassistant.helpers import device_registry as dr
+        entity = await self.setup_lite("lite-434")
+        self.assertIsNone(entity.device_entry)
+        self.assertEqual(dr.async_entries_for_config_entry(self.devices, self.owner.entry_id), [])
+        physical = self.device(self.source)
+        self.reconcile_lite()
+        self.assertEqual(self.registry.async_get(entity.entity_id).device_id, physical.id)
+        self.assertIn("Measured mode. / Режим измерения.", await entity.async_release_notes())
+
+    async def test_native_lite_migrates_legacy_history_without_another_offer(self):
+        old, prior = self.legacy_lite()
+        physical = self.device(self.source)
+        await self.setup_lite("lite", native=True)
+        self.assertEqual(self.registry.async_get(prior.entity_id).device_id, physical.id)
+        self.assertIsNone(self.devices.async_get(old.id))

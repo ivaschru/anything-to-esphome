@@ -1,14 +1,15 @@
 """Standard HA firmware entities, linked to the existing physical ESPHome device."""
 from datetime import timedelta
+import re
 
 from homeassistant.components.update import UpdateDeviceClass, UpdateEntity, UpdateEntityFeature
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .firmware_catalog import FirmwareError, device_release_profile
+from .firmware_device import bind_device, esphome_device, lite_sources
 from .firmware_update import fetch_catalog, pending, private_values
 from .monitor1_update import track_monitor1_updates
 from .monitor1_install import Monitor1Installer
@@ -38,26 +39,56 @@ async def async_setup_entry(hass, entry, async_add_entities):
     # An absent first public index or network outage must not unload the local
     # installer. Entities keep installed versions; latest remains unknown.
     await coordinator.async_refresh()
-    added = set()
+    added = {}
 
     @callback
-    def add_verified():
+    def add_verified(_now=None):
         entities = []
+        sources = lite_sources(hass)
         for mac, record in manager.records.items():
-            if mac not in added and record.get("outcome") in {"native_verified", "auto_adopted"}:
-                # Historical Store v1 was produced only by the Lite installer.
-                # Missing private/profile fields never gain INSTALL support.
-                if device_release_profile(record) not in {"lite", "lite-434"}: continue
-                # A new server needs only the ordinary ESPHome update entity.
-                # Keep historical installer records, keys and journals intact.
-                if record.get("native_update") is True: continue
-                added.add(mac)
-                entities.append(QingpingFirmwareUpdate(manager, coordinator, mac))
-        if entities: async_add_entities(entities)
+            if (record.get("outcome") not in {"native_verified", "auto_adopted"}
+                    or device_release_profile(record) not in {"lite", "lite-434"}):
+                continue
+            source = sources.get(mac)
+            device = esphome_device(hass, mac, source) if source is not None else None
+            entity = added.get(mac)
+            native = record.get("native_update") is True
+            if entity is None:
+                # A native updater needs no second offer. Still migrate a
+                # pre-existing registry row when its physical device arrives.
+                if native and device is None:
+                    continue
+                entity = QingpingFirmwareUpdate(manager, coordinator, mac)
+            if device is not None and (entity.device_entry is None or entity.device_entry.id != device.id):
+                if not bind_device(hass, entry, entity, device, lite=True):
+                    continue
+            # Standalone installer records still work before ESPHome setup.
+            # Omitting DeviceInfo leaves the entity unattached, so discovery
+            # can bind it later without creating an installer-owned device.
+            if mac not in added and not native:
+                added[mac] = entity
+                entities.append(entity)
+        if entities:
+            async_add_entities(entities)
 
     entry.async_on_unload(manager.add_record_listener(add_verified))
+    entry.async_on_unload(async_track_time_interval(hass, add_verified, timedelta(minutes=1)))
     add_verified()
     track_monitor1_updates(hass, entry, coordinator, async_add_entities, Monitor1Installer(hass))
+
+
+def lite_summary(release):
+    """Supply both languages even for older, immutable English-only catalogs."""
+    if release.profile == "lite" and release.public_version == 6:
+        return ("Six HA readings with local fallback, night touch wake and quiet PM mode. Updates keep settings. / "
+                "Шесть показаний из HA с переходом на местные датчики, пробуждение касанием ночью и тихий режим PM. "
+                "При обновлении настройки сохраняются.")
+    # A slash can also separate the board name from its revision. Only
+    # accept the published English / Russian convention with both texts.
+    if re.search(r"[a-zA-Z].* / .*[а-яА-ЯёЁ]", release.summary):
+        return release.summary
+    return ("Firmware for this Lite model. See the release notes for details. / "
+            "Прошивка для этой модели Lite. Подробности есть в описании выпуска.")
 
 
 class QingpingFirmwareUpdate(UpdateEntity):
@@ -70,10 +101,6 @@ class QingpingFirmwareUpdate(UpdateEntity):
     def __init__(self, manager, coordinator, mac):
         self.manager, self.coordinator, self.mac = manager, coordinator, mac
         self._attr_unique_id = f"{DOMAIN}_{mac.lower()}_firmware"
-        self._attr_device_info = DeviceInfo(
-            connections={(dr.CONNECTION_NETWORK_MAC, dr.format_mac(mac))},
-            identifiers={(DOMAIN, mac)}, manufacturer="Qingping", model="Air Monitor Lite",
-            name="Qingping Air Monitor Lite")
         self._phase = "idle"
         self._refresh()
 
@@ -105,7 +132,7 @@ class QingpingFirmwareUpdate(UpdateEntity):
                                         else record.get("firmware_version") or record.get("build"))
         self._attr_latest_version = release.display_version if release else None
         self._attr_release_url = release.release_url if release else None
-        self._attr_release_summary = release.summary if release else None
+        self._attr_release_summary = lite_summary(release) if release else None
         self._attr_supported_features = UpdateEntityFeature.RELEASE_NOTES
         ready = False
         try:
@@ -139,7 +166,7 @@ class QingpingFirmwareUpdate(UpdateEntity):
 
     async def async_release_notes(self):
         release = self.release
-        return f"{release.summary}\n\n[Release notes]({release.release_url})" if release else ""
+        return f"{lite_summary(release)}\n\n[Release notes / Описание выпуска]({release.release_url})" if release else ""
 
     async def async_install(self, version, backup, **kwargs):
         # Keep the installer's administrator-only boundary even when a user
@@ -149,10 +176,10 @@ class QingpingFirmwareUpdate(UpdateEntity):
         if not user or not user.is_admin:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="firmware_admin_required")
         if self.record.get("native_update") is True:
-            raise HomeAssistantError("Use the device's native ESPHome firmware update entity")
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="firmware_use_native")
         release = self.release
         if backup or not release or version not in (None, release.display_version):
-            raise HomeAssistantError("This firmware update or backup request is not supported")
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="firmware_request_unsupported")
         self._attr_in_progress = True
         self._attr_update_percentage = None
         @callback

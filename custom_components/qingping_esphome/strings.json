@@ -105,6 +105,9 @@
     "monitor1_update_disconnect_unverified": {
       "message": "Could not confirm closure of the update connection."
     },
+    "monitor1_update_display_unavailable": {
+      "message": "Monitor 1 could not confirm display handoff. No firmware was sent. Keep the monitor powered on. You can continue when Update is available."
+    },
     "monitor1_update_identity_changed": {
       "message": "The encrypted Monitor 1 identity changed."
     },
@@ -137,6 +140,12 @@
     },
     "monitor1_update_unverified": {
       "message": "Could not confirm the Monitor 1 update step."
+    },
+    "firmware_use_native": {
+      "message": "Use the native ESPHome firmware update on the device."
+    },
+    "firmware_request_unsupported": {
+      "message": "This firmware version or backup request is unsupported."
     },
     "firmware_admin_required": {
       "message": "A Home Assistant administrator must start firmware installation."

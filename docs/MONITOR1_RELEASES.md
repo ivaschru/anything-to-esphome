@@ -57,6 +57,16 @@ bundle when the exact stock-side bridge is reachable. Keep the original
 private bundle for USB recovery when the bridge does not respond. See the
 [preparation and installation steps](../ports/monitor1/README.md#обновление-установленного-monitor-1-из-home-assistant).
 
+### Continuing after a display handoff refusal
+
+If version 0.3.16 stopped before sending firmware, keep the monitor powered
+on. Install Anything to ESPHome 0.3.17 in HACS, restart Home Assistant Core
+and wait for ESPHome to reconnect. Open **Firmware** and select **Update**
+once when the installer confirms the saved session. The installer waits for
+the display check to pass. An unresolved conflict stops the transfer.
+If the refusal persists, keep both private bundles and the installation
+history for diagnosis. Never clear the journal to force an update.
+
 ### Continuing after a stock PM delay
 
 Starting with Anything to ESPHome 0.3.16, the installer waits for **PM control

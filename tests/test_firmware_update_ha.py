@@ -191,11 +191,10 @@ class FirmwareHAContracts(unittest.IsolatedAsyncioTestCase):
     async def test_entity_uses_physical_mac_and_exposes_no_private_profile(self):
         from custom_components.qingping_esphome.update import QingpingFirmwareUpdate
         from homeassistant.components.update import UpdateDeviceClass, UpdateEntityFeature
-        from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
         coordinator = SimpleNamespace(data={"lite": self.release})
         entity = QingpingFirmwareUpdate(self.manager, coordinator, self.mac)
         self.assertEqual(entity.device_class, UpdateDeviceClass.FIRMWARE)
-        self.assertIn((CONNECTION_NETWORK_MAC, "00:11:22:33:44:55"), entity.device_info["connections"])
+        self.assertIsNone(entity.device_info)
         self.assertTrue(entity.supported_features & UpdateEntityFeature.INSTALL)
         self.assertTrue(entity.version_is_newer(self.release.version, "old-ui"))
         self.assertFalse(entity.version_is_newer(self.release.version, self.release.version))
