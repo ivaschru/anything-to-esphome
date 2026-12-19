@@ -1604,6 +1604,11 @@ separate even though the HACS wizard is shared.
   Tools are exact signed Alpine3.24 APK closures for tested x86_64/aarch64,
   fetched/hashed/verified/extracted privately, without apk add/scripts or Core
   interpreter/library mutation. Unsupported platforms refuse server tools.
+  When Alpine changes dependencies, compare both official Core probe reports
+  after signature, extraction and executable checks. Update core-tools.json
+  with each architecture's own full package list and run URL, regenerate the
+  worker and confirm production preparation on both runners. Keep existing
+  job receipts pinned to the original toolset.
   Page/status never download tools or start ADB; explicit preparation and USB
   actions are independent. Only the actual foreground child owns the loopback
   socket: join procfs fd/listener inode, reject a bind race, never PID adoption,

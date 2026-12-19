@@ -11,6 +11,8 @@
   device. Renamed update entities keep their names and IDs.
 - Lite and Monitor 1 firmware dialogs include English and Russian text.
   Prepared Monitor 1 updates show installation instructions.
+- Refreshed the verified Alpine dependencies for the Monitor 1 USB wizard
+  on x86_64 and aarch64.
 - This release updates the integration only. Firmware installation is manual.
 
 ### Русский
@@ -25,6 +27,8 @@
   ESPHome. У сущности сохранятся имя и идентификатор.
 - В окне обновления Lite и Monitor 1 есть текст на английском и русском.
   Если прошивка Monitor 1 готова, окно подскажет, как её установить.
+- Обновлён список проверенных пакетов Alpine для USB-мастера Monitor 1
+  на x86_64 и aarch64.
 - Этот выпуск обновляет только интеграцию. Установку прошивки вы запускаете сами.
 
 ## 0.3.16 – Resume Monitor 1 updates after a delayed PM startup
