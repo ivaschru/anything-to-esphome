@@ -78,6 +78,18 @@
   Restore only through an independently verified idle stock bridge. If the
   bridge is unavailable, retain the original private bundle for USB. Never
   retry an uncertain writer. Use the Linux root Store and Noise fixtures.
+- Monitor 1 returns to the stock API before the PM helper is ready. Await
+  pm_control_available on the installer connection, even with PM off. Verify
+  the returned job and Store again before new_session. Only read-only capture
+  can poll stock_pm_unavailable after bridge exec. On a new admin click,
+  resume wait_stock_pm with its nonce, or legacy retire_original_session
+  without a saved nonce only for a confirmed PM refusal in the same terminal
+  stock state. Recheck both bundles and the original boot before Host OTA.
+  Discovery may use HA's existing ESPHome client for that status hint alone.
+  Never reset, transfer or restart on discovery or retry uncertain writes.
+  Renew the Monitor 1 OTA budget on acknowledged blocks only. Keep the ESP32
+  total timeout intact. Cover both paths in test_monitor1_install.py and
+  test_firmware_updates.py.
   Generate update release metadata in build_update_candidate.py using the
   exact archived source. Keep the initial-install build_candidate.py byte pin.
 - The CGS2 USB inventory is read-only and separate from the installer. Use

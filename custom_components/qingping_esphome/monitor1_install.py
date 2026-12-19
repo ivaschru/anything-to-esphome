@@ -37,6 +37,12 @@ NATIVE = "full_native_status"
 RETURN = "full_native_return_to_stock"
 ENABLE = "full_runtime_set_core_boot_mode"
 REBOOT = "full_runtime_reboot_core_device"
+# Reuse the stock return budget for its first confirmed helper state. A
+# native return releases the PM handle before Qt has answered the first GET.
+STOCK_TIMEOUT = 150
+WAIT_PM = "wait_stock_pm"
+RETIRE = "retire_original_session"
+PM_ERROR = "stock_pm_unavailable"
 SERVICES = {*UPLOAD_SERVICES, SAVE_SERVICE, AUDIT, RESET, NATIVE, RETURN, ENABLE, REBOOT}
 
 
@@ -169,6 +175,64 @@ def verify_audit(body, current, *, bridge=None, reserve=None):
                 "monitor1_update_storage_space")
 
 
+def resumable_job(status, row):
+    """Recognize only a verified return before any bridge transfer.
+
+    Old integrations saved RETIRE before new_session, without a nonce. The
+    bridge records a successful reset by replacing stage and coordinator,
+    clearing the return flag and publishing last_session_reset_job. A PM
+    refusal leaves all three untouched. An absent ACK alone proves nothing.
+    """
+    exact_artifacts(status, row["old_pair"])
+    job = status.get("job")
+    require(isinstance(job, str) and NONCE.fullmatch(job) and job != "0" * 16
+            and job == status.get("core_boot_job") and status.get("ok") is True
+            and type(status.get("phase")) is int and status["phase"] == 7
+            and status.get("native_acquired") is True and status.get("hardware_trial_active") is False
+            and status.get("core_return_mode_saved") is True and status.get("core_boot_enabled") is False
+            and "last_session_reset_job" not in status and known_boot(row.get("old_boot"))
+            and row.get("original_job", job) == job, "monitor1_update_pending_review")
+    require((row["phase"] == WAIT_PM and row.get("original_job") == job) or
+            (row["phase"] == RETIRE and "original_job" not in row
+             and status.get("board_capture_error") == PM_ERROR),
+            "monitor1_update_pending_review")
+    return job
+
+
+async def wait_stock_pm(client, entities):
+    """Wait for control availability, even when the owner switched PM off."""
+    from aioesphomeapi import BinarySensorInfo, BinarySensorState
+
+    keys = [entity.key for entity in entities if isinstance(entity, BinarySensorInfo)
+            and entity.object_id == "pm_control_available"]
+    require(len(keys) == 1, "monitor1_update_pm_unavailable")
+    ready = asyncio.Event()
+
+    def observe(state):
+        if isinstance(state, BinarySensorState) and state.key == keys[0]:
+            if state.state is True and not state.missing_state:
+                ready.set()
+            else:
+                ready.clear()
+
+    # Subscribe on the installer's private connection. Closing that client
+    # removes the subscription and leaves HA's ESPHome stream untouched.
+    client.subscribe_states(observe)
+    try:
+        async with asyncio.timeout(STOCK_TIMEOUT):
+            while not ready.is_set():
+                await ready.wait()
+    except TimeoutError:
+        raise FirmwareError("monitor1_update_pm_unavailable") from None
+
+
+def pm_pending(capture):
+    # Only the read-only capture can be polled after a bridge exec. Missing
+    # idle ownership, wrong pins and other board failures remain terminal.
+    return (capture.get("read_only") is True and capture.get("ok") is False
+            and capture.get("error") == PM_ERROR)
+
+
 class DeviceUpgrade:
     """One authenticated replacement and one Linux reboot. All retries are reads."""
 
@@ -181,9 +245,10 @@ class DeviceUpgrade:
         self.factory, self.upload, self.clock, self.sleep = factory, upload, clock, sleep
         self.original_boot = None
         self.original_full = False
+        self.original_job = None
 
     @asynccontextmanager
-    async def connect(self):
+    async def connect(self, *, wait_pm=False):
         client = self.factory(self.host, self.port, password=None, noise_psk=self.key,
                               client_info="Anything to ESPHome Monitor 1 update")
         try:
@@ -191,7 +256,9 @@ class DeviceUpgrade:
             info = await asyncio.wait_for(client.device_info(), 10)
             require(mac_normalize(info.mac_address) == self.mac and info.name == self.node
                     and info.project_name == self.project, "monitor1_update_identity_changed")
-            _, listed = await asyncio.wait_for(client.list_entities_services(), 10)
+            entities, listed = await asyncio.wait_for(client.list_entities_services(), 10)
+            if wait_pm:
+                await wait_stock_pm(client, entities)
             yield client, info, listed, services_named(listed, SERVICES)
         finally:
             try:
@@ -231,7 +298,7 @@ class DeviceUpgrade:
             boot, job = body.get("boot_id"), body.get("nonce")
             require(known_boot(boot) and isinstance(job, str) and NONCE.fullmatch(job) and job != "0" * 16
                     and native_sample(body, previous.pair, boot, job), "monitor1_update_original_not_ready")
-            self.original_boot, self.original_full = boot, True
+            self.original_boot, self.original_full, self.original_job = boot, True, job
             await consume("return_to_stock")
             # This status-only API may close its connection while yielding the
             # display. The following reads must prove the exact guardian return.
@@ -241,8 +308,22 @@ class DeviceUpgrade:
                 pass
             return boot, job
 
-    async def original_bridge(self, previous, target, consume):
-        boot, job = await self.request_return(previous, consume)
+    async def original_bridge(self, previous, target, consume, resume=None):
+        if resume is None:
+            boot, job = await self.request_return(previous, consume)
+        else:
+            # A new administrator click must still match both complete builds.
+            # Do not send return_to_stock again, even if the device changed.
+            require(resume.get("old_bridge") == previous.bridge["sha256"]
+                    and resume.get("target_bridge") == target.bridge["sha256"]
+                    and resume.get("old_pair") == previous.pair and resume.get("target_pair") == target.pair,
+                    "monitor1_update_candidate_mismatch")
+            async with self.connect() as (client, info, _, services):
+                require(info.project_version == previous.version and STATE in services and NATIVE not in services,
+                        "monitor1_update_pending_review")
+                job = resumable_job(await rpc(client, services, STATE, {}), resume)
+            boot = resume["old_boot"]
+            self.original_boot, self.original_full, self.original_job = boot, True, job
 
         async def returned(client, info, _, services):
             if info.project_version != previous.version or NATIVE in services:
@@ -262,17 +343,28 @@ class DeviceUpgrade:
             verify_audit(await rpc(client, services, AUDIT, {}), previous, reserve=target)
             return True
 
-        await self.observe(returned, 150)
-        async with self.connect() as (client, info, _, services):
-            require(info.project_version == previous.version and {STATE, INSPECT, AUDIT} <= set(services))
-            status = await rpc(client, services, STATE, {})
-            exact_artifacts(status, previous.pair)
-            require(status.get("core_boot_enabled") is False)
+        await self.observe(returned, STOCK_TIMEOUT)
+        if job is not None and resume is None:
+            # A restart during this read-only wait can resume with the exact
+            # returned nonce. It never grants permission to repeat a writer.
+            await consume(WAIT_PM)
+        async with self.connect(wait_pm=True) as connected:
+            # The first PM sample may take several seconds. Re-read the job,
+            # bridge, saved pair and free space after waiting, before reset.
+            require(await returned(*connected))
+            client, _, _, services = connected
             if job is not None:
-                require(status.get("job") == job and type(status.get("phase")) is int and status["phase"] == 7
-                        and status.get("core_return_mode_saved") is True and RESET in services)
-                await consume("retire_original_session")
+                await consume(RETIRE)
                 response = await rpc(client, services, RESET, {"previous_job": job})
+                if (response.get("ok") is False and response.get("previous_job") == job
+                        and response.get("error") == "fresh_fixed_stock_required"):
+                    # For new ledgers require the explicit refusal too. An
+                    # older capture error can survive a dropped request and
+                    # cannot by itself authorize a retry of this new reset.
+                    status = await rpc(client, services, STATE, {})
+                    if status.get("board_capture_error") == PM_ERROR and status.get("job") == job:
+                        await consume(WAIT_PM)
+                        raise FirmwareError("monitor1_update_pm_unavailable")
                 require(response.get("ok") is True and response.get("previous_job") == job
                         and response.get("programs_and_evidence_preserved") is True)
             capture = await rpc(client, services, INSPECT, {})
@@ -305,8 +397,8 @@ class DeviceUpgrade:
         except Exception:
             pass  # Linux can restart before the final response arrives.
 
-    async def run(self, previous, target, consume, progress):
-        old_boot = await self.original_bridge(previous, target, consume)
+    async def run(self, previous, target, consume, progress, *, resume=None):
+        old_boot = await self.original_bridge(previous, target, consume, resume)
         await consume("replace_bridge")
         await self.replace(target, progress)
 
@@ -316,6 +408,8 @@ class DeviceUpgrade:
             require(info.project_version == target.version and {INSPECT, SAVE_SERVICE, AUDIT, ENABLE, REBOOT} <= set(services)
                     and NATIVE not in services)
             capture = await rpc(client, services, INSPECT, {})
+            if pm_pending(capture):
+                return None
             require(capture.get("ok") is True and capture.get("read_only") is True
                     and capture.get("boot_id") == old_boot and capture.get("bridge_sha256") == target.bridge["sha256"])
             return True
@@ -384,6 +478,8 @@ class DeviceUpgrade:
                 return None
             require(NATIVE not in services and {STATE, INSPECT, AUDIT} <= set(services))
             body = await rpc(client, services, INSPECT, {})
+            if pm_pending(body):
+                return None
             require(body.get("ok") is True and body.get("read_only") is True and body.get("boot_id") == boot
                     and body.get("bridge_sha256") == previous.bridge["sha256"])
             verify_audit(await rpc(client, services, AUDIT, {}), previous)
@@ -414,15 +510,38 @@ class Monitor1Installer:
             (path / version / name).is_file() for version in (monitor.version, str(release.public_version))
             for name in (*FILES, "result.json"))
 
-    async def status(self, mac, monitor, release):
+    @staticmethod
+    def before_transfer(row, monitor, release):
+        # A later catalog entry does not inherit an interrupted attempt.
+        return (row.get("phase") in (WAIT_PM, RETIRE) and row.get("old_version") == monitor.version
+                and row.get("target_version") == str(release.public_version))
+
+    async def status(self, mac, monitor, release, *, lookup=None):
         ledger = await self.store.async_load() or {}
         row = ledger.get(mac, {})
-        pending = row.get("phase") not in (None, "verified", "restored")
-        ready = bool(not pending and encryption_available() and monitor and release
-                     and int(monitor.version) < release.public_version
-                     and not (row.get("phase") == "restored" and row.get("target_version") == str(release.public_version))
-                     and await self.hass.async_add_executor_job(self.candidate_present, mac, monitor, release))
-        return ready, row.get("old_version") if pending else None
+        phase = row.get("phase")
+        pending = phase not in (None, "verified", "restored")
+        old = row.get("old_version") if pending else None
+        if not (monitor and release and int(monitor.version) < release.public_version and encryption_available()
+                and (not pending or self.before_transfer(row, monitor, release))
+                and not (phase == "restored" and row.get("target_version") == str(release.public_version))
+                and await self.hass.async_add_executor_job(self.candidate_present, mac, monitor, release)):
+            return False, old
+        if pending:
+            if lookup is None:
+                return False, old
+            # Only an interrupted pre-transfer job needs this read. Reuse
+            # HA's existing connection for the button hint. Never subscribe,
+            # reset, clear the ledger or open a second connection on discovery.
+            try:
+                runtime = lookup(monitor).runtime_data
+                services = services_named(runtime.services.values(), {STATE, NATIVE})
+                if STATE not in services or NATIVE in services:
+                    return False, old
+                resumable_job(await rpc(runtime.client, services, STATE, {}), row)
+            except Exception:
+                return False, old
+        return True, old
 
     def device(self, mac, monitor, esphome):
         runtime = esphome.runtime_data
@@ -470,7 +589,8 @@ class Monitor1Installer:
                 ledger = {}
             require(isinstance(ledger, dict) and all(isinstance(v, dict) for v in ledger.values()))
             prior = ledger.get(mac, {})
-            require(not prior or prior.get("phase") == "verified" or
+            resume = prior if self.before_transfer(prior, monitor, release) else None
+            require(resume is not None or not prior or prior.get("phase") == "verified" or
                     (prior.get("phase") == "restored" and prior.get("target_version") != str(release.public_version)),
                     "monitor1_update_pending_review")
             device = self.device(mac, monitor, esphome)
@@ -483,11 +603,11 @@ class Monitor1Installer:
                 ledger[mac] = {"old_version": previous.version, "target_version": target.version,
                                "old_bridge": previous.bridge["sha256"], "target_bridge": target.bridge["sha256"],
                                "old_boot": device.original_boot, "old_pair": previous.pair, "target_pair": target.pair,
-                               "phase": phase}
+                               "original_job": device.original_job, "phase": phase}
                 await self.store.async_save(ledger)
 
             try:
-                await device.run(previous, target, consume, progress)
+                await device.run(previous, target, consume, progress, resume=resume)
             except Exception as error:
                 if ledger.get(mac, {}).get("phase") in {"replace_bridge", "save_pair", "enable_pair", "reboot"}:
                     try:

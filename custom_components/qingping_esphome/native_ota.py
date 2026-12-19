@@ -102,16 +102,21 @@ async def upload_monitor1_bridge(host, image, pin, noise_key, progress):
     check_monitor1_image(image, pin)
     if not noise_key:
         raise FirmwareError("update_profile_required")
-    await _upload(private_ipv4(host), image, noise_key, None, progress)
+    await _upload(private_ipv4(host), image, noise_key, None, progress, host_bridge=True)
 
 
-async def _upload(host, image, noise_key, password, progress):
+async def _upload(host, image, noise_key, password, progress, *, host_bridge=False):
     from cryptography.exceptions import InvalidTag
     from aioesphomeapi.noise import NoiseHandshake
 
     writer = None
     try:
-        async with asyncio.timeout(300):
+        # A multi-megabyte Linux bridge can still be making steady progress
+        # after five minutes. Bound inactivity, including a stalled drain,
+        # without interrupting an acknowledged transfer. ESP32 keeps its
+        # original total budget. Neither path retries a frame or reconnects.
+        loop = asyncio.get_running_loop()
+        async with asyncio.timeout(300) as deadline:
             reader, writer = await asyncio.wait_for(asyncio.open_connection(host, 3232), 10)
             wire = _Wire(reader, writer)
             await wire.write(MAGIC)
@@ -162,6 +167,8 @@ async def _upload(host, image, noise_key, password, progress):
                 await wire.write(chunk)
                 if hello[1] >= 2:
                     await wire.expect(0x47)
+                    if host_bridge:
+                        deadline.reschedule(loop.time() + 300)
                 progress(min(offset + len(chunk), len(image)) / len(image))
             # A lost final ACK is ambiguous: the device can already commit
             # and reboot. The caller reconciles by reading, never resending.

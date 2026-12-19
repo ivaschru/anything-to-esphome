@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 HA = importlib.util.find_spec("homeassistant")
 if HA:
+    from aioesphomeapi import BinarySensorInfo, BinarySensorState
     from custom_components.qingping_esphome import monitor1_install as m
 
 MAC, NODE, PROJECT = "021122334455", "fixture", "ivaschru.qingping_monitor1_scd40"
@@ -48,18 +49,37 @@ class Peer:
         self.saved = {"1"}
         self.lost_ota, self.lost_save, self.fail_new = False, False, False
         self.foreign = False
+        self.pm_ready = True
+        self.capture_error = ""
+        self.reset_error = False
+        self.pending_inspects = 0
 
     def factory(self, host, port, **kw):
         assert (host, port, kw["noise_psk"]) == ("192.168.1.20", 6053, KEY)
         return Obj(connect=AsyncMock(), disconnect=AsyncMock(), device_info=AsyncMock(return_value=Obj(
             name=NODE, mac_address="00:00:00:00:00:00" if self.foreign else MAC,
             project_name=PROJECT, project_version=self.current.version)),
-            list_entities_services=AsyncMock(return_value=([], [Obj(name=name) for name in
+            subscribe_states=self.subscribe,
+            list_entities_services=AsyncMock(return_value=([BinarySensorInfo(key=5, object_id="pm_control_available")],
+                [Obj(name=name) for name in
                 ([m.NATIVE, m.RETURN] if self.mode == "native" else m.SERVICES - {m.NATIVE, m.RETURN})])),
             execute_service=self.execute)
 
+    def subscribe(self, callback):
+        # The switch and stale/missing sensor values must not authorize a
+        # reset, even when both carry True. Only a fresh helper state does.
+        callback(BinarySensorState(key=4, state=True))
+        callback(BinarySensorState(key=5, state=True, missing_state=True))
+        callback(BinarySensorState(key=5, state=False))
+        if self.pm_ready:
+            def publish():
+                self.calls.append(("pm_ready", self.current.version))
+                callback(BinarySensorState(key=5, state=True))
+            asyncio.get_running_loop().call_soon(publish)
+
     def status(self):
         return {"ok": True, "phase": 7 if self.mode == "returned" else 0,
+                "core_boot_job": JOB, "board_capture_error": self.capture_error,
                 "core_boot_enabled": self.enabled, "native_acquired": self.mode == "returned",
                 "core_return_mode_saved": self.mode == "returned",
                 "core_release_autostart_supported": True, "hardware_trial_active": False,
@@ -94,12 +114,19 @@ class Peer:
             raise TimeoutError("fixture return acknowledgment lost")
         elif name == m.RESET:
             assert data["previous_job"] == JOB
-            self.mode = "bridge"
-            body = {"ok": True, "previous_job": JOB, "programs_and_evidence_preserved": True}
+            if self.reset_error:
+                self.capture_error = "stock_pm_unavailable"
+                body = {"ok": False, "previous_job": JOB, "error": "fresh_fixed_stock_required"}
+            else:
+                self.mode = "bridge"
+                body = {"ok": True, "previous_job": JOB, "programs_and_evidence_preserved": True}
         elif name == m.INSPECT:
             body = {"ok": self.mode == "bridge", "read_only": True, "boot_id": self.boot,
                     "bridge_sha256": self.current.bridge["sha256"], "process_signals_exposed": False,
                     "network_mutations_exposed": False}
+            if self.pending_inspects and self.current is self.new:
+                self.pending_inspects -= 1
+                body = {"ok": False, "read_only": True, "error": "stock_pm_unavailable"}
         elif name == m.AUDIT:
             body = self.audit()
         elif name == m.ENABLE:
@@ -166,12 +193,101 @@ class Monitor1InstallTests(unittest.IsolatedAsyncioTestCase):
         async def consume(value):
             phases.append(value)
         await peer.device().run(peer.old, peer.new, consume, lambda _: None)
-        self.assertEqual(phases, ["return_to_stock", "retire_original_session", "replace_bridge", "save_pair", "enable_pair", "reboot"])
+        self.assertEqual(phases, ["return_to_stock", "wait_stock_pm", "retire_original_session", "replace_bridge", "save_pair", "enable_pair", "reboot"])
         self.assertEqual(peer.calls.count(("ota", "2")), 1)
         self.assertEqual(peer.calls.count((m.SAVE_SERVICE, "2")), 1)
         self.assertEqual(peer.calls.count((m.REBOOT, "2")), 1)
         self.assertEqual(peer.calls.count((m.NATIVE, "2")), 2)
         self.assertEqual(peer.saved, {"1", "2"})
+
+    async def test_waits_for_stock_control_and_polls_only_read_only_target_capture(self):
+        peer = Peer()
+        peer.pending_inspects = 2
+        await peer.device().run(peer.old, peer.new, AsyncMock(), lambda _: None)
+        self.assertLess(peer.calls.index(("pm_ready", "1")), peer.calls.index((m.RESET, "1")))
+        self.assertEqual(peer.calls.count((m.RESET, "1")), 1)
+        self.assertEqual(peer.calls.count(("ota", "2")), 1)
+        self.assertEqual(peer.calls.count((m.SAVE_SERVICE, "2")), 1)
+        self.assertEqual(peer.pending_inspects, 0)
+        self.assertGreaterEqual(peer.now, 6)
+
+    async def test_pm_timeout_stops_before_reset_and_explicit_refusal_is_not_replayed(self):
+        for ready in (False, True):
+            peer = Peer()
+            peer.pm_ready = ready
+            peer.reset_error = True
+            consume = AsyncMock()
+            with patch.object(m, "STOCK_TIMEOUT", 1 if ready else 0.01):
+                with self.assertRaisesRegex(m.FirmwareError, "monitor1_update_pm_unavailable"):
+                    await peer.device().run(peer.old, peer.new, consume, lambda _: None)
+            self.assertEqual(consume.await_args.args, (m.WAIT_PM,))
+            self.assertEqual(peer.calls.count((m.RESET, "1")), int(ready))
+            self.assertNotIn(("ota", "2"), peer.calls)
+
+    def interrupted(self):
+        # Reproduce the old HA ledger format without an original job field.
+        peer = Peer()
+        peer.mode, peer.enabled, peer.capture_error = "returned", False, "stock_pm_unavailable"
+        row = {"phase": "retire_original_session", "old_version": "1", "target_version": "2",
+               "old_boot": OLD_BOOT, "old_pair": peer.old.pair, "target_pair": peer.new.pair,
+               "old_bridge": peer.old.bridge["sha256"], "target_bridge": peer.new.bridge["sha256"]}
+        installer = object.__new__(m.Monitor1Installer)
+        installer.lock, installer.root = asyncio.Lock(), None
+        installer.store = Obj(async_load=AsyncMock(return_value={MAC: row}), async_save=AsyncMock())
+        installer.hass = Obj(async_add_executor_job=AsyncMock(side_effect=[True, (peer.old, peer.new)]))
+        installer.device = lambda *_: peer.device()
+        runtime = Obj(services={1: Obj(name=m.STATE)}, client=Obj(execute_service=peer.execute))
+        return peer, row, installer, Obj(runtime_data=runtime)
+
+    async def test_legacy_pm_refusal_is_read_only_until_an_admin_click_then_continues_once(self):
+        for phase in (m.RETIRE, m.WAIT_PM):
+            peer, row, installer, entry = self.interrupted()
+            if phase == m.WAIT_PM:
+                row.update(phase=phase, original_job=JOB)
+                peer.capture_error = ""
+            args = MAC, Obj(version="1"), Obj(public_version=2)
+            with patch.object(m, "encryption_available", return_value=True):
+                self.assertEqual(await installer.status(*args, lookup=lambda _: entry), (True, "1"))
+                self.assertEqual(peer.calls, [(m.STATE, "1")])
+                installer.store.async_save.assert_not_awaited()
+                await installer.install(*args, entry, lambda _: None)
+            self.assertNotIn((m.RETURN, "1"), peer.calls)
+            self.assertEqual(peer.calls.count((m.RESET, "1")), 1)
+            self.assertEqual(peer.calls.count(("ota", "2")), 1)
+            self.assertEqual(installer.store.async_save.await_args.args[0][MAC]["phase"], "verified")
+
+    async def test_no_resume_on_other_error_unknown_writer_changed_job_or_changed_bundle(self):
+        for change in ("other", "unknown_ack", "writer", "different_job", "new_pair", "reset", "new_boot", "catalog"):
+            peer, row, installer, entry = self.interrupted()
+            if change == "other":
+                peer.capture_error = "display_handoff_refused"
+            elif change == "writer":
+                row["phase"] = "replace_bridge"
+            elif change == "different_job":
+                row.update(phase=m.WAIT_PM, original_job=NEXT_JOB)
+            elif change == "unknown_ack":
+                row["original_job"] = JOB
+            elif change == "new_pair":
+                row["target_pair"] = peer.old.pair
+            elif change == "reset":
+                peer.mode = "bridge"
+            elif change == "new_boot":
+                peer.boot = NEW_BOOT
+            elif change == "catalog":
+                row["target_version"] = "3"
+            args = MAC, Obj(version="1"), Obj(public_version=2)
+            with self.subTest(change=change), patch.object(m, "encryption_available", return_value=True):
+                # The button is only a hint. Changed files and the boot ID
+                # are checked on click, before the first firmware transfer.
+                ready, pending = await installer.status(*args, lookup=lambda _: entry)
+                self.assertEqual((ready, pending), (change in ("new_pair", "new_boot"), "1"))
+                installer.hass.async_add_executor_job.side_effect = [(peer.old, peer.new)]
+                with self.assertRaises(m.FirmwareError):
+                    await installer.install(*args, entry, lambda _: None)
+                self.assertNotIn(("ota", "2"), peer.calls)
+                self.assertNotIn((m.RETURN, "1"), peer.calls)
+                if change != "new_boot":
+                    self.assertNotIn((m.RESET, "1"), peer.calls)
 
     async def test_rollback_after_failed_boot_uses_one_verified_old_bridge_transfer(self):
         peer = Peer()
