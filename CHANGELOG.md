@@ -1,3 +1,32 @@
+## 0.3.17 – Monitor 1 display handoff and Lite firmware cards
+
+### English
+
+- Monitor 1 now waits for the display check after returning to the factory
+  screen. If 0.3.16 stopped here, keep the monitor powered on. Update this
+  integration in HACS, restart Home Assistant Core and wait for ESPHome to
+  reconnect. Once the saved session is confirmed, open **Firmware** on the
+  monitor and select **Update** once. A persistent refusal stops the transfer.
+- Both Lite profiles now show installer updates on the existing ESPHome
+  device. Renamed update entities keep their names and IDs.
+- Lite and Monitor 1 firmware dialogs include English and Russian text.
+  Prepared Monitor 1 updates show installation instructions.
+- This release updates the integration only. Firmware installation is manual.
+
+### Русский
+
+- Monitor 1 теперь ждёт подтверждения готовности экрана после возврата
+  к заводскому интерфейсу. Если на 0.3.16 установка остановилась здесь,
+  оставьте монитор включённым. Обновите интеграцию через HACS, перезапустите
+  Home Assistant Core и дождитесь подключения ESPHome. После проверки
+  сохранённого сеанса откройте **Прошивку** в карточке монитора и один раз
+  нажмите **Обновить**. При стойком отказе передача не начнётся.
+- На обоих вариантах Lite обновление появится в существующей карточке
+  ESPHome. У сущности сохранятся имя и идентификатор.
+- В окне обновления Lite и Monitor 1 есть текст на английском и русском.
+  Если прошивка Monitor 1 готова, окно подскажет, как её установить.
+- Этот выпуск обновляет только интеграцию. Установку прошивки вы запускаете сами.
+
 ## 0.3.16 – Resume Monitor 1 updates after a delayed PM startup
 
 ### English

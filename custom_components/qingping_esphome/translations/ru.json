@@ -104,6 +104,9 @@
     "monitor1_update_disconnect_unverified": {
       "message": "Не удалось подтвердить закрытие соединения для обновления."
     },
+    "monitor1_update_display_unavailable": {
+      "message": "Монитор не подтвердил передачу управления экраном. Прошивка не отправлена. Оставьте монитор включённым. Когда кнопка «Обновить» станет доступна, можно продолжить."
+    },
     "monitor1_update_identity_changed": {
       "message": "Изменилась идентичность Monitor 1 в зашифрованном соединении."
     },
@@ -136,6 +139,12 @@
     },
     "monitor1_update_unverified": {
       "message": "Не удалось подтвердить этап обновления Monitor 1."
+    },
+    "firmware_use_native": {
+      "message": "Используйте штатное обновление прошивки ESPHome в карточке устройства."
+    },
+    "firmware_request_unsupported": {
+      "message": "Эта версия прошивки или запрос на создание резервной копии не поддерживается."
     },
     "firmware_admin_required": {
       "message": "Установку прошивки должен запускать администратор Home Assistant."

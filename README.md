@@ -224,6 +224,16 @@ hours; installation is explicit and requires USB. Keys, active networks and
 settings stay with the device. See [native updates](docs/NATIVE_FIRMWARE_UPDATES.md)
 for profile boundaries, integrity checks and recovery.
 
+### Finding the firmware control
+
+In Anything to ESPHome 0.3.17, both Lite profiles and both Monitor 1 profiles
+use the existing ESPHome device for installer updates. The integration moves
+the existing update entity, preserving its ID and custom name. An offline
+Lite can be matched by its saved ESPHome entry. If the device appears later,
+allow up to one minute for the card to refresh. The update dialog includes
+English and Russian instructions. See [Monitor 1 recovery](docs/MONITOR1_RELEASES.md#continuing-after-a-display-handoff-refusal)
+if an earlier update stopped while returning to the factory display.
+
 ### Earlier firmware: installer-owned update path
 
 The integration now provides one standard **Firmware** update entity per

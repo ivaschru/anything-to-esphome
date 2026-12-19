@@ -49,6 +49,13 @@
   samples within one native session. Report actual sent PULSE sequences
   from both current peers. Preserve fixed HELLO generations separately as
   guardian_session_generations. Never advance progress on status reads.
+- Apply the existing-device rule to all supported installer firmware
+  entities, including both Lite profiles and both Monitor 1 profiles.
+  Share firmware_device.py. Never create a device just to hold an update.
+  A verified Lite can use its exact offline ESPHome entry. Without a unique
+  match keep the update unattached until discovery resolves the device.
+  Preserve native ESPHome updates and never move a router entity. Only retire
+  an empty installer shell matching the old MAC and profile-specific identifiers.
 - Monitor 1 source release notices use the existing catalog refresh and the
   cached identity, project name and version of a connected ESPHome entry.
   Preserve the separate S8 and SCD40 source lines. Report releases on the
@@ -87,6 +94,16 @@
   stock state. Recheck both bundles and the original boot before Host OTA.
   Discovery may use HA's existing ESPHome client for that status hint alone.
   Never reset, transfer or restart on discovery or retry uncertain writes.
+  A 0.3.16 display_handoff_refused interruption needs its exact saved nonce,
+  unchanged terminal session and private builds. For new requests distinguish
+  missing replies, explicit refusals and successful resets in the journal.
+  Only a confirmed pre-mutation refusal permits another stock admission
+  check. Require the same returned session and recheck the Store. Keep
+  display/PM waits bounded and recheck exact boot and bridge before OTA.
+  After reset wait only on inspection. Never signal a display owner or
+  skip a hardware check. Keep the USB trial's single preflight and separate
+  timeout. Edit shared code in apps/monitor1_usb/rootfs, then regenerate
+  with python tools/monitor1-usb/package_core.py and verify with --check.
   Renew the Monitor 1 OTA budget on acknowledged blocks only. Keep the ESP32
   total timeout intact. Cover both paths in test_monitor1_install.py and
   test_firmware_updates.py.
@@ -1491,6 +1508,15 @@ separate even though the HACS wizard is shared.
   both sections in that body. For a new tag, extract the notes from its own
   CHANGELOG.md. When adding a translation to an existing release, update the
   matching entry on main and the GitHub release description.
+  This bilingual requirement also applies inside the actual Home Assistant
+  Firmware dialog for every model and profile. Write English first, then
+  Russian in both release_summary and async_release_notes, including link
+  labels, preparation steps, continuation and review text. Keep new public
+  firmware and native catalog summaries bilingual (English / Русский).
+  Localize exception messages through strings.json and en/ru translations.
+  Match instructions to the actual install state. Never ask users to build
+  an already prepared bundle. Test the rendered strings for each profile
+  in test_monitor1_release_notices.py and test_firmware_update_ha.py.
   Keep the Marketplace icon at `brand/icon.png` (256 px) and
   `brand/icon@2x.png` (512 px) inside the integration and at the same paths
   relative to the release ZIP root. The HACS action checks those files; keep

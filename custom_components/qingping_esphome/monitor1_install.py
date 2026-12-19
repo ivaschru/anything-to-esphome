@@ -43,6 +43,15 @@ STOCK_TIMEOUT = 150
 WAIT_PM = "wait_stock_pm"
 RETIRE = "retire_original_session"
 PM_ERROR = "stock_pm_unavailable"
+DISPLAY_ERROR = "display_handoff_refused"
+# 0.3.16 used RETIRE for all outcomes. New attempts distinguish a request
+# whose reply is unknown from an explicit refusal and a completed reset.
+RETIRING = "session_reset_requested"
+WAIT_DISPLAY = "wait_stock_display"
+WAIT_CAPTURE = "wait_original_capture"
+# Give transient display owners time to exit. Each request still performs
+# the bridge's complete stock and display inspection before changing state.
+DISPLAY_CHECKS = 5
 SERVICES = {*UPLOAD_SERVICES, SAVE_SERVICE, AUDIT, RESET, NATIVE, RETURN, ENABLE, REBOOT}
 
 
@@ -175,26 +184,41 @@ def verify_audit(body, current, *, bridge=None, reserve=None):
                 "monitor1_update_storage_space")
 
 
-def resumable_job(status, row):
-    """Recognize only a verified return before any bridge transfer.
-
-    Old integrations saved RETIRE before new_session, without a nonce. The
-    bridge records a successful reset by replacing stage and coordinator,
-    clearing the return flag and publishing last_session_reset_job. A PM
-    refusal leaves all three untouched. An absent ACK alone proves nothing.
-    """
-    exact_artifacts(status, row["old_pair"])
+def returned_job(status, pair):
+    """A successful new_session replaces the coordinator and clears this job."""
+    exact_artifacts(status, pair)
     job = status.get("job")
     require(isinstance(job, str) and NONCE.fullmatch(job) and job != "0" * 16
             and job == status.get("core_boot_job") and status.get("ok") is True
             and type(status.get("phase")) is int and status["phase"] == 7
             and status.get("native_acquired") is True and status.get("hardware_trial_active") is False
             and status.get("core_return_mode_saved") is True and status.get("core_boot_enabled") is False
-            and "last_session_reset_job" not in status and known_boot(row.get("old_boot"))
-            and row.get("original_job", job) == job, "monitor1_update_pending_review")
-    require((row["phase"] == WAIT_PM and row.get("original_job") == job) or
-            (row["phase"] == RETIRE and "original_job" not in row
-             and status.get("board_capture_error") == PM_ERROR),
+            and "last_session_reset_job" not in status, "monitor1_update_pending_review")
+    return job
+
+
+def resumable_job(status, row):
+    """Recognize pre-transfer states without replaying an uncertain writer."""
+    require(known_boot(row.get("old_boot")), "monitor1_update_pending_review")
+    if row["phase"] == WAIT_CAPTURE:
+        # We already received a successful reset. Resume the read only,
+        # never ask the monitor to retire the same session twice.
+        exact_artifacts(status, row["old_pair"])
+        job = row.get("original_job")
+        require(isinstance(job, str) and NONCE.fullmatch(job) and job != "0" * 16
+                and status.get("last_session_reset_job") == job and status.get("job") == ""
+                and type(status.get("phase")) is int and status["phase"] == 0
+                and status.get("core_boot_enabled") is False and status.get("hardware_trial_active") is False,
+                "monitor1_update_pending_review")
+        return job
+    job = returned_job(status, row["old_pair"])
+    error = status.get("board_capture_error")
+    # Before 0.3.16 only the PM refusal was recoverable without a journaled
+    # nonce. The 0.3.16 display case must have the same saved session, still
+    # terminal on the original bridge. RETIRING never qualifies on ACK loss.
+    require((row["phase"] == RETIRE and "original_job" not in row and error == PM_ERROR) or
+            (row.get("original_job") == job and (row["phase"] == WAIT_PM or
+             (row["phase"] in (RETIRE, WAIT_DISPLAY) and error == DISPLAY_ERROR))),
             "monitor1_update_pending_review")
     return job
 
@@ -226,11 +250,10 @@ async def wait_stock_pm(client, entities):
         raise FirmwareError("monitor1_update_pm_unavailable") from None
 
 
-def pm_pending(capture):
-    # Only the read-only capture can be polled after a bridge exec. Missing
-    # idle ownership, wrong pins and other board failures remain terminal.
-    return (capture.get("read_only") is True and capture.get("ok") is False
-            and capture.get("error") == PM_ERROR)
+def stock_pending(body):
+    """Only a read-only refusal can mean a temporary stock readiness delay."""
+    return (body.get("ok") is False and body.get("read_only") is True
+            and body.get("error") in (PM_ERROR, DISPLAY_ERROR))
 
 
 class DeviceUpgrade:
@@ -308,6 +331,48 @@ class DeviceUpgrade:
                 pass
             return boot, job
 
+    async def inspect(self, client, services):
+        """Only poll explicit, read-only readiness refusals on the same connection."""
+        for attempt in range(DISPLAY_CHECKS):
+            body = await rpc(client, services, INSPECT, {})
+            if not stock_pending(body) or attempt == DISPLAY_CHECKS - 1:
+                return body
+            await self.sleep(2)
+
+    async def retire(self, client, services, previous, target, job, consume):
+        """Wait for an uncontested display before releasing the returned session.
+
+        Production v2 exposes inspect_start only when already idle. Its
+        new_session handler first captures stock, then replaces the in-memory
+        session. Only a matched refusal before that replacement can continue.
+        A timeout, changed job, or unrecognised result leaves RETIRING fenced.
+        """
+        for attempt in range(DISPLAY_CHECKS):
+            if attempt:
+                await self.sleep(2)
+                verify_audit(await rpc(client, services, AUDIT, {}), previous, reserve=target)
+                status = await rpc(client, services, STATE, {})
+                require(returned_job(status, previous.pair) == job
+                        and status.get("board_capture_error") == DISPLAY_ERROR,
+                        "monitor1_update_pending_review")
+            await consume(RETIRING)
+            response = await rpc(client, services, RESET, {"previous_job": job})
+            require(response.get("previous_job") == job)
+            if response.get("ok") is True:
+                require(response.get("programs_and_evidence_preserved") is True)
+                return
+            require(response.get("ok") is False and response.get("error") == "fresh_fixed_stock_required")
+            status = await rpc(client, services, STATE, {})
+            require(returned_job(status, previous.pair) == job)
+            if status.get("board_capture_error") == PM_ERROR:
+                await consume(WAIT_PM)
+                raise FirmwareError("monitor1_update_pm_unavailable")
+            require(status.get("board_capture_error") == DISPLAY_ERROR
+                    and response.get("hardware_or_network_mutations") is False
+                    and response.get("programs_and_evidence_preserved") is True)
+            await consume(WAIT_DISPLAY)
+        raise FirmwareError("monitor1_update_display_unavailable")
+
     async def original_bridge(self, previous, target, consume, resume=None):
         if resume is None:
             boot, job = await self.request_return(previous, consume)
@@ -325,19 +390,23 @@ class DeviceUpgrade:
             boot = resume["old_boot"]
             self.original_boot, self.original_full, self.original_job = boot, True, job
 
+        capture_only = resume is not None and resume["phase"] == WAIT_CAPTURE
+
         async def returned(client, info, _, services):
             if info.project_version != previous.version or NATIVE in services:
                 return None
             require({STATE, INSPECT, AUDIT} <= set(services))
             status = await rpc(client, services, STATE, {})
-            exact_artifacts(status, previous.pair)
             phase = status.get("phase")
-            if job is not None:
+            if capture_only:
+                require(resumable_job(status, resume) == job)
+            elif job is not None:
                 if type(phase) is not int or phase != 7 or status.get("core_return_mode_saved") is not True:
                     return None
-                require(status.get("job") == job and status.get("native_acquired") is True
-                        and status.get("hardware_trial_active") is False and RESET in services)
+                actual = resumable_job(status, resume) if resume else returned_job(status, previous.pair)
+                require(actual == job and RESET in services)
             else:
+                exact_artifacts(status, previous.pair)
                 require(type(phase) is int and phase == 0 and status.get("job") == "")
             require(status.get("core_boot_enabled") is False)
             verify_audit(await rpc(client, services, AUDIT, {}), previous, reserve=target)
@@ -353,21 +422,15 @@ class DeviceUpgrade:
             # bridge, saved pair and free space after waiting, before reset.
             require(await returned(*connected))
             client, _, _, services = connected
-            if job is not None:
-                await consume(RETIRE)
-                response = await rpc(client, services, RESET, {"previous_job": job})
-                if (response.get("ok") is False and response.get("previous_job") == job
-                        and response.get("error") == "fresh_fixed_stock_required"):
-                    # For new ledgers require the explicit refusal too. An
-                    # older capture error can survive a dropped request and
-                    # cannot by itself authorize a retry of this new reset.
-                    status = await rpc(client, services, STATE, {})
-                    if status.get("board_capture_error") == PM_ERROR and status.get("job") == job:
-                        await consume(WAIT_PM)
-                        raise FirmwareError("monitor1_update_pm_unavailable")
-                require(response.get("ok") is True and response.get("previous_job") == job
-                        and response.get("programs_and_evidence_preserved") is True)
-            capture = await rpc(client, services, INSPECT, {})
+            if job is not None and not capture_only:
+                await self.retire(client, services, previous, target, job, consume)
+            capture = await self.inspect(client, services)
+            if stock_pending(capture):
+                if job is not None:
+                    await consume(WAIT_CAPTURE)
+                if capture["error"] == DISPLAY_ERROR:
+                    raise FirmwareError("monitor1_update_display_unavailable")
+                raise FirmwareError("monitor1_update_pm_unavailable")
             current_boot = capture.get("boot_id")
             require(capture.get("ok") is True and capture.get("read_only") is True
                     and capture.get("bridge_sha256") == previous.bridge["sha256"] and known_boot(current_boot)
@@ -407,8 +470,8 @@ class DeviceUpgrade:
                 return None
             require(info.project_version == target.version and {INSPECT, SAVE_SERVICE, AUDIT, ENABLE, REBOOT} <= set(services)
                     and NATIVE not in services)
-            capture = await rpc(client, services, INSPECT, {})
-            if pm_pending(capture):
+            capture = await self.inspect(client, services)
+            if stock_pending(capture):
                 return None
             require(capture.get("ok") is True and capture.get("read_only") is True
                     and capture.get("boot_id") == old_boot and capture.get("bridge_sha256") == target.bridge["sha256"])
@@ -420,7 +483,8 @@ class DeviceUpgrade:
             client, _, listed, services = connected
             await consume("save_pair")
             await save_update_pair(client, listed, target.pair, target.bridge["sha256"], old_boot,
-                                   secrets.token_hex(8), {kind: target.bodies[kind] for kind in KINDS})
+                                   secrets.token_hex(8), {kind: target.bodies[kind] for kind in KINDS},
+                                   inspect=self.inspect)
             verify_audit(await rpc(client, services, AUDIT, {}), target)
             await self.activate(client, services, target, old_boot, consume)
         await self.verify_native(target, old_boot)
@@ -463,7 +527,7 @@ class DeviceUpgrade:
             require(version in (previous.version, target.version) and NATIVE not in services
                     and {STATE, INSPECT, AUDIT} <= set(services))
             current = previous if version == previous.version else target
-            body = await rpc(client, services, INSPECT, {})
+            body = await self.inspect(client, services)
             boot = body.get("boot_id")
             require(body.get("ok") is True and body.get("read_only") is True and known_boot(boot)
                     and body.get("bridge_sha256") == current.bridge["sha256"])
@@ -477,8 +541,8 @@ class DeviceUpgrade:
             if info.project_version != previous.version:
                 return None
             require(NATIVE not in services and {STATE, INSPECT, AUDIT} <= set(services))
-            body = await rpc(client, services, INSPECT, {})
-            if pm_pending(body):
+            body = await self.inspect(client, services)
+            if stock_pending(body):
                 return None
             require(body.get("ok") is True and body.get("read_only") is True and body.get("boot_id") == boot
                     and body.get("bridge_sha256") == previous.bridge["sha256"])
@@ -513,7 +577,7 @@ class Monitor1Installer:
     @staticmethod
     def before_transfer(row, monitor, release):
         # A later catalog entry does not inherit an interrupted attempt.
-        return (row.get("phase") in (WAIT_PM, RETIRE) and row.get("old_version") == monitor.version
+        return (row.get("phase") in (WAIT_PM, RETIRE, WAIT_DISPLAY, WAIT_CAPTURE) and row.get("old_version") == monitor.version
                 and row.get("target_version") == str(release.public_version))
 
     async def status(self, mac, monitor, release, *, lookup=None):
