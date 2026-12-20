@@ -294,16 +294,18 @@ class MonitorDeviceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.registry.async_get(update.entity_id).device_id, device.id)
         self.assertIsNotNone(self.devices.async_get(old.id))
 
-    async def test_clock_and_install_instructions_are_bilingual_and_specific_to_s8_v3(self):
+    async def test_clock_restart_and_install_notes_are_bilingual_and_version_specific(self):
         from custom_components.qingping_esphome.monitor1_update import ConnectedMonitor, Monitor1FirmwareUpdate
         from custom_components.qingping_esphome.firmware_catalog import Monitor1Release
-        for profile in ("monitor1-s8", "monitor1-scd40"):
-            release = Monitor1Release(3, "https://example.org/kit", "a" * 40)
-            monitor = ConnectedMonitor(profile, "2")
+        for profile, version in (("monitor1-s8", 3), ("monitor1-s8", 4),
+                                 ("monitor1-scd40", 2), ("monitor1-scd40", 3)):
+            release = Monitor1Release(version, "https://example.org/kit", "a" * 40)
+            monitor = ConnectedMonitor(profile, str(version - 1))
             entity = Monitor1FirmwareUpdate(SimpleNamespace(data={profile: release}), self.mac, monitor)
             for prepared, pending, english, russian in (
                     (False, None, "Build", "Соберите"), (True, None, "ready", "готова"),
-                    (False, "2", "previous", "предыдущей"), (True, "2", "continue", "продолжить")):
+                    (False, monitor.version, "previous", "предыдущей"),
+                    (True, monitor.version, "continue", "продолжить")):
                 entity._prepared = (monitor, release) if prepared else None
                 entity._pending_version = pending
                 entity._refresh()
@@ -314,7 +316,9 @@ class MonitorDeviceTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual("Build" in output, not prepared and not pending)
                 self.assertLessEqual(len(entity.release_summary), 255)
                 for word in ("каждый час", "every hour"):
-                    self.assertEqual(word in notes, profile == "monitor1-s8")
+                    self.assertEqual(word in notes, (profile, version) == ("monitor1-s8", 3))
+                for word in ("manual remote restart", "перезагрузить удалённо"):
+                    self.assertEqual(word in notes, (profile, version) in (("monitor1-s8", 4), ("monitor1-scd40", 3)))
 
     async def setup_lite(self, profile, native=False):
         import logging

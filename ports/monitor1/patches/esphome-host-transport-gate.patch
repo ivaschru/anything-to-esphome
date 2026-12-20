@@ -106,7 +106,7 @@
  #endif
 --- a/components/esphome/ota/ota_esphome.h
 +++ b/components/esphome/ota/ota_esphome.h
-@@ -55,6 +55,12 @@
+@@ -55,6 +55,13 @@
    /// Manually set the port OTA should listen on
    void set_port(uint16_t port) { this->port_ = port; }
  
@@ -115,11 +115,12 @@
 +  bool cgs1_pause_transport();
 +  bool cgs1_resume_transport();
 +  bool cgs1_transport_paused() const { return this->cgs1_transport_paused_; }
++  bool cgs1_ota_idle() const;
 +#endif
    void setup() override;
    void dump_config() override;
    float get_setup_priority() const override;
-@@ -196,6 +202,10 @@
+@@ -196,6 +203,10 @@
    RAMUniquePtr<NoiseSession> noise_;
  #endif  // USE_OTA_ENCRYPTION
  
@@ -143,7 +144,7 @@
    // Self-disable idle loop where a wake path re-enables on listener readiness
    // (fast-select, raw-TCP accept_fn_). Host BSD select doesn't, so stay enabled.
    if (this->client_ == nullptr && !this->server_->ready()) {
-@@ -1067,5 +1071,56 @@
+@@ -1067,5 +1071,61 @@
  }
  #endif  // USE_OTA_PASSWORD
  
@@ -175,10 +176,15 @@
 +  return true;
 +}
 +
++bool ESPHomeOTAComponent::cgs1_ota_idle() const {
++  return !this->is_failed() && this->client_ == nullptr && this->backend_ == nullptr &&
++         this->ota_state_ == OTAState::IDLE;
++}
++
 +bool ESPHomeOTAComponent::cgs1_pause_transport() {
 +  if (this->cgs1_transport_paused_)
 +    return true;
-+  if (this->is_failed() || this->client_ != nullptr || this->backend_ != nullptr || this->ota_state_ != OTAState::IDLE)
++  if (!this->cgs1_ota_idle())
 +    return false;
 +  this->cgs1_transport_paused_ = true;
 +  delete this->server_;

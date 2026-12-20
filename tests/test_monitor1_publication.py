@@ -104,6 +104,20 @@ class RuntimePublicationTests(unittest.TestCase):
         old = publisher.manifest(self.root, previous, "monitor1-s8", publisher.public_source(self.root, previous))
         self.assertFalse(any("clock sync" in feature for feature in old["features"]))
 
+    def test_remote_restart_is_not_advertised_on_earlier_bridges(self):
+        path = self.root / "ports/monitor1/release-versions.json"
+        lines = json.loads(path.read_text())
+        for item in self.values:
+            self.assertTrue(any("remote restart" in feature for feature in item["features"]))
+        for profile, version in (("monitor1-s8", 3), ("monitor1-scd40", 2)):
+            lines["profiles"][profile]["public_version"] = version
+        path.write_text(json.dumps(lines))
+        previous = self.commit()
+        package = publisher.public_source(self.root, previous)
+        for profile in lines["profiles"]:
+            old = publisher.manifest(self.root, previous, profile, package)
+            self.assertFalse(any("remote restart" in feature for feature in old["features"]))
+
     def test_atomic_two_profile_publication_and_idempotent_readback(self):
         result = self.publish()
         self.assertEqual(result['state'],'published')

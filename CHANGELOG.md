@@ -2,6 +2,10 @@
 
 ### English
 
+- Monitor 1 S8 4 and SCD40 3 development builds allow a manual remote
+  restart after the factory interface takes control again, even if the
+  next display check fails. An active upload still blocks restart.
+  Older firmware needs a local restart in this situation.
 - A previous display refusal no longer makes the Update button reappear.
   When the monitor cannot check the display until it restarts, the dialog
   explains how to restart it once without resetting settings. Installation
@@ -9,6 +13,11 @@
 
 ### Русский
 
+- В разрабатываемых прошивках Monitor 1 для S8 (4) и SCD40 (3) после
+  возврата к заводскому интерфейсу можно удалённо перезагрузить монитор,
+  даже если следующая проверка экрана не прошла. Во время передачи прошивки
+  перезагрузка заблокирована. На прежних версиях в этой ситуации нужно
+  перезапустить сам прибор на месте.
 - После повторного отказа экрана кнопка «Обновить» остаётся недоступной.
   Если для новой проверки нужен перезапуск монитора, в окне обновления
   появится подсказка. После успешной проверки установку запускает владелец.

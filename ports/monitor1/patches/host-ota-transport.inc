@@ -26,10 +26,15 @@ bool ESPHomeOTAComponent::cgs1_open_listener_() {
   return true;
 }
 
+bool ESPHomeOTAComponent::cgs1_ota_idle() const {
+  return !this->is_failed() && this->client_ == nullptr && this->backend_ == nullptr &&
+         this->ota_state_ == OTAState::IDLE;
+}
+
 bool ESPHomeOTAComponent::cgs1_pause_transport() {
   if (this->cgs1_transport_paused_)
     return true;
-  if (this->is_failed() || this->client_ != nullptr || this->backend_ != nullptr || this->ota_state_ != OTAState::IDLE)
+  if (!this->cgs1_ota_idle())
     return false;
   this->cgs1_transport_paused_ = true;
   delete this->server_;

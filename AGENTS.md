@@ -39,6 +39,16 @@
   directory to avoid stale Home Assistant service worker responses. Resolve
   the embedded USB wizard HTML and modules under that same versioned directory.
   Retain the unversioned static route for existing clients.
+- Monitor 1 S8 v4 and SCD40 v3 are development sources. Only a monitor
+  running the new bridge can use full_runtime_reboot_core_device after a
+  completed return. Use core_boot_id from fresh full_runtime_status.
+  Require the exact returned or reset boot job and a stored off mode for
+  its pair. Check Host OTA idleness and the same destination before the
+  deferred syscall. No display takeover, rearming, automatic restart,
+  timeout-based unlock or replay. Activation still checks enabled firmware
+  and stock. Keep the SDK patch and manifest generated together with
+  prepare_host_transport_gate.py. Exercise test_core_reboot_flow.cpp and
+  the Linux Store fixture. Preserve older tags and manual installation.
 - Monitor 1 S8 runtime v3 uses ESPHome Home Assistant time in the durable
   native profile. The panel and full_native_status.wall_time_unix read the
   Linux wall clock. Keep all supervision deadlines monotonic. The stock

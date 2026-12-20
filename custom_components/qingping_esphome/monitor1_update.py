@@ -296,5 +296,12 @@ class Monitor1FirmwareUpdate(UpdateEntity):
                        + english)
             russian = ("Версия 3 сверяет часы с Home Assistant при подключении и каждый час. "
                        + russian)
+        # The running bridge handles a restart. Downloading a newer kit
+        # cannot make this action available during an older installation.
+        if self._monitor and release.public_version == {"monitor1-s8": 4, "monitor1-scd40": 3}.get(self._monitor.profile):
+            english = ("Once installed, this version allows a manual remote restart after the monitor "
+                       "returns to the factory interface. A restart does not start an update. " + english)
+            russian = ("После установки этой версии монитор можно перезагрузить удалённо, когда он "
+                       "вернулся к заводскому интерфейсу. Перезагрузка не запускает обновление. " + russian)
         return (f"**English**\n\n{english}\n\n[Monitor 1 source kit]({release.release_url})\n\n"
                 f"**Русский**\n\n{russian}\n\n[Исходники Monitor 1]({release.release_url})")

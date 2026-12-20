@@ -197,6 +197,9 @@ class Monitor1Tests(unittest.TestCase):
     def test_full_boot_keeps_one_attempt_and_startup_window(self):
         self.run_cpp("test_full_boot_flow.cpp")
 
+    def test_manual_reboot_after_completed_return_cannot_interrupt_an_update(self):
+        self.run_cpp("test_core_reboot_flow.cpp")
+
     @unittest.skipUnless(
         sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0,
         "Real Linux root-owned Store fixture; CI runs an explicit root step",

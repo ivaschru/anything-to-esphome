@@ -49,6 +49,10 @@ def patched(name, original):
   bool cgs1_transport_paused_{false};
 #endif
 '''
+    if name.endswith("ota_esphome.h"):
+        # Callbacks and deferred reboots share the host main loop. An
+        # admission read must not close the listener or cancel a client.
+        declarations = declarations.replace("#endif", "  bool cgs1_ota_idle() const;\n#endif")
     if name.endswith(".h"):
         text = replace_once(text, "  void setup() override;\n", declarations + "  void setup() override;\n")
         pointer = "  socket::ListenSocket *socket_{nullptr};\n" if name.startswith("components/api/") else "  socket::ListenSocket *server_{nullptr};\n"

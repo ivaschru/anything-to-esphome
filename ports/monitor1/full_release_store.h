@@ -118,10 +118,14 @@ template<long FilesystemMagic=0xef53> class BasicFullReleaseStore {
     if(!current_() || (enabled && !verify(arch)))return false;
     return replace_("mode-v1",std::string("CGS1_FULL_MODE_V1\n")+identity_+"\n"+(enabled?"1\n":"0\n"));
   }
-  bool enabled() {
+  // Absence, corruption and a different pair also make enabled() false.
+  // A recovery restart needs positive evidence of the saved off mode.
+  bool mode_is(bool enabled) {
     std::string text;
-    return current_() && read_("mode-v1",text) && text=="CGS1_FULL_MODE_V1\n"+identity_+"\n1\n";
+    return current_() && read_("mode-v1",text) &&
+      text=="CGS1_FULL_MODE_V1\n"+identity_+(enabled?"\n1\n":"\n0\n");
   }
+  bool enabled() {return mode_is(true);}
   // The durable attempt is written BEFORE creating a RAM stage or requesting
   // takeover. A restart/OTA of this bridge in the same Linux boot cannot loop.
   // Ambiguous writes are reconciled by reading this marker, never replayed.

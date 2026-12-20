@@ -154,7 +154,11 @@ class FullRuntime : public Component {
       root["error"]="exact_current_boot_required";return;
     }
     const bool queued=reboot_flow_->request(cgs1_supervisor::clock_ms());
-    root["ok"]=queued;root["queued"]=queued;root["error"]=queued?"":"verified_enabled_core_and_quiet_stock_required";
+    root["ok"]=queued;root["queued"]=queued;
+    if(queued)root["error"]="";
+    else if(boot_flow_ && boot_flow_->state()==cgs1_supervisor::FullBootState::QUEUED)
+      root["error"]="completed_return_and_idle_ota_required";
+    else root["error"]="verified_enabled_core_and_quiet_stock_required";
   }
   void new_session(StringRef previous_job,JsonObject root) {
     const auto previous=text_(previous_job);root["ok"]=false;root["previous_job"]=previous;
@@ -167,12 +171,8 @@ class FullRuntime : public Component {
         !coordinator_->quiescent_for_new_session() || !policy_) {
       root["error"]="exact_terminal_quiescent_session_required";return;
     }
-    if(post_recovery_) {
-      const auto state=post_recovery_->state();
-      if(state!=cgs1_returned_network::State::READY && state!=cgs1_returned_network::State::SKIPPED &&
-          state!=cgs1_returned_network::State::REFUSED && state!=cgs1_returned_network::State::EXPIRED) {
-        root["error"]="post_return_network_operation_still_active";return;
-      }
+    if(!post_network_finished_()) {
+      root["error"]="post_return_network_operation_still_active";return;
     }
     cgs1_net_trial::StockInspection stock;cgs1_supervisor::OriginalEffects effects;
     if(!policy_->capture(stock,effects)) {root["error"]="fresh_fixed_stock_required";return;}
@@ -324,6 +324,10 @@ class FullRuntime : public Component {
     root["core_boot_error"]=boot_error_;
     root["core_boot_enabled"]=core_parent_ && core_parent_->current() && core_store_ && core_store_->enabled();
     root["core_boot_job"]=boot_job_;
+    // inspect_start cannot read the boot ID during a returned session.
+    // Report the local ID so an operator can address the existing encrypted
+    // restart action even when the display is busy. This is not approval.
+    if(!boot_id_.empty())root["core_boot_id"]=boot_id_;
     root["core_display_repair_requested"]=core_display_.requested();
     root["core_display_repair_completed"]=core_display_.completed();
     root["core_display_admission_error"]=core_display_.error();
@@ -479,9 +483,17 @@ class FullRuntime : public Component {
     upload_dedup_report_(root);
   }
  private:
+  bool post_network_finished_() const {
+    if(!post_recovery_)return true;
+    using State=cgs1_returned_network::State;
+    const auto state=post_recovery_->state();
+    return state==State::READY || state==State::SKIPPED ||
+      state==State::REFUSED || state==State::EXPIRED;
+  }
+  using RebootTarget=cgs1_supervisor::CoreRebootTarget;
   struct RebootBackend {
     FullRuntime *owner{nullptr};
-    bool ready(){return owner->reboot_ready_();}
+    RebootTarget target(){return owner->reboot_target_();}
     void restart(){
       ::sync();
       // On success this fixed syscall does not return. A returned failure is
@@ -491,15 +503,28 @@ class FullRuntime : public Component {
   };
   using RebootFlow=cgs1_supervisor::CoreRebootFlow<RebootBackend>;
   RebootBackend reboot_backend_;std::unique_ptr<RebootFlow>reboot_flow_;int reboot_errno_{0};
-  bool reboot_ready_() {
-    if(!core_release_autostart_ || !boot_flow_ || !policy_ || !coordinator_ ||
-        !cgs1_supervisor::core_reboot_scheduler_ready(boot_flow_->state(),boot_error_) ||
-        !stage_ || !stage_->job().empty() ||
-        coordinator_->phase()!=cgs1_supervisor::CoordinatorPhase::IDLE ||
-        !core_parent_ || !core_parent_->current() || !core_store_ ||
-        !core_store_->enabled() || !core_store_->verify())return false;
+  RebootTarget reboot_target_() {
+    // The OTA component runs on this same loop. At the second check it
+    // cannot accept a new client between this read and sync/reboot.
+    if(!core_release_autostart_ || !boot_flow_ || !policy_ || !coordinator_ || !stage_ ||
+        !ota_->cgs1_ota_idle() || !core_parent_ || !core_parent_->current() || !core_store_)
+      return RebootTarget::NONE;
+    if(boot_flow_->state()==cgs1_supervisor::FullBootState::QUEUED) {
+      // A restart into the factory UI does not acquire its display, touch
+      // PM, reset a job or enable the installed pair. Requiring a display
+      // handoff here would block recovery from that very refusal.
+      if(!post_network_finished_() || !staged_save_job_.empty() || !core_store_->mode_is(false))
+        return RebootTarget::NONE;
+      return cgs1_supervisor::stock_reboot_target(*coordinator_,boot_job_,stage_->job(),
+                                                last_reset_job_,boot_return_mode_saved_);
+    }
+    // The installer's activation still requires a verified enabled pair
+    // and the original stock inspection before it can boot native code.
+    if(!cgs1_supervisor::core_reboot_scheduler_ready(boot_flow_->state(),boot_error_) ||
+        !stage_->job().empty() || coordinator_->phase()!=cgs1_supervisor::CoordinatorPhase::IDLE ||
+        !core_store_->enabled() || !core_store_->verify())return RebootTarget::NONE;
     cgs1_net_trial::StockInspection stock;cgs1_supervisor::OriginalEffects effects;
-    return policy_->capture_for_core_reboot(stock,effects);
+    return policy_->capture_for_core_reboot(stock,effects)?RebootTarget::ACTIVATE:RebootTarget::NONE;
   }
   struct BootBackend {
     FullRuntime *owner{nullptr};

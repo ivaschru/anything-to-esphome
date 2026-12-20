@@ -72,6 +72,27 @@ bridge and display without starting a transfer. If the check passes, open
 **Firmware** and select **Update** once. A persistent refusal needs diagnosis.
 Never clear the journal or repeatedly restart the monitor.
 
+### Manual remote restart after return (in development)
+
+The running bridge must already include the recovery change (S8 4 or
+SCD40 3). Preparing one of those kits on Home Assistant cannot change
+an older bridge. For example, a monitor still running S8 2 needs a local
+restart if the display handoff stalls.
+
+After the monitor has returned to the factory interface, read
+`full_runtime_status` through its encrypted ESPHome connection. Use the
+current `core_boot_id` as `expected_boot_id` for one explicit
+`full_runtime_reboot_core_device` action. The monitor checks that the old
+session has finished, the installed pair is set to stay off and no upload
+is active. There is no time limit after which an active writer can be
+interrupted. Restarting into the factory interface does not acquire the
+display, clear the HA journal or start an update.
+
+`queued` only acknowledges the request. Check for a different Linux
+`boot_id` and a successful read-only `full_runtime_inspect_start` after
+reconnection. If the result is uncertain, inspect the state before taking
+any further action. The owner still starts installation manually.
+
 ### Continuing after a stock PM delay
 
 Starting with Anything to ESPHome 0.3.16, the installer waits for **PM control
@@ -100,8 +121,8 @@ python tools/publish_monitor1.py --profile monitor1-s8 --source-commit <full-sou
 ```
 
 `--profile monitor1-s8` or `monitor1-scd40` publishes one line. Default is a dry
-run. A publication adds create-only tags `firmware-monitor1-s8-v3` and/or
-`firmware-monitor1-scd40-v2` plus a catalog CAS in one atomic Git push. Existing
+run. The next publication would add create-only tags `firmware-monitor1-s8-v4` and/or
+`firmware-monitor1-scd40-v3` plus a catalog CAS in one atomic Git push. Existing
 identical publication reconciles; published versions cannot change. A later
 source change needs the next public number in `ports/monitor1/release-versions.json`.
 Never retry a lost push blindly: read refs and original intent first.

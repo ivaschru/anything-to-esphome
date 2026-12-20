@@ -56,6 +56,8 @@ int main() {
     Store old_store(manifest(old_pins)),next_store(manifest(next_pins));
     const std::string old_job="1111111111111111",next_job="2222222222222222";
     assert(old_store.open(parent,true) && next_store.open(parent));
+    // Missing mode is not proof that a return to stock was saved.
+    assert(!old_store.enabled() && !old_store.mode_is(false));
     upload(old_stage,old_job,0,prior);upload(old_stage,old_job,1,guardian);
     assert(old_store.install_staged(old_stage,old_job));
     assert(old_store.set_enabled(true) && old_stage.discard(old_job));
@@ -71,6 +73,12 @@ int main() {
     assert(next_store.install_staged(next_stage,next_job));
     assert(next_stage.discard(next_job) && next_store.verify());
     assert(old_store.verify() && old_store.enabled() && !next_store.enabled());
+    assert(!old_store.mode_is(false) && !next_store.mode_is(false));
+    assert(old_store.set_enabled(false) && old_store.mode_is(false));
+    assert(!old_store.enabled() && !next_store.mode_is(false));
+    // A truncated opt-out must not be confused with a verified off mode.
+    assert(!::truncate((std::string(directory)+"/full-releases/mode-v1").c_str(),0));
+    assert(!old_store.enabled() && !old_store.mode_is(false));
   }
   assert(!::close(parent));
   std::filesystem::remove_all(directory);

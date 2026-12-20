@@ -104,6 +104,10 @@ def manifest(root, revision, profile, package):
     # Only advertise the clock source on the line that actually enables it.
     if profile == "monitor1-s8" and version >= 3:
         features.append("Panel clock sync with Home Assistant on connection and every hour")
+    # This ability belongs to the running bridge. Reconstructing an older
+    # immutable kit must not imply that it can restart after a failed handoff.
+    if version >= {"monitor1-s8": 4, "monitor1-scd40": 3}[profile]:
+        features.append("Manual remote restart after return to the factory interface")
     return {
         "format": FORMAT, "profile": profile, "public_version": version,
         "package_family": "cgs1-linux-armv7-full-runtime",
