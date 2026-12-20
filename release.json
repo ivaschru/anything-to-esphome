@@ -1,0 +1,53 @@
+{
+  "build": {
+    "entry": "ports/monitor1/build_update_candidate.py",
+    "esphome": "2026.10.1",
+    "private_profile_required": true,
+    "private_stock_qt_required": true,
+    "source_ref": "3699161f9ec5cc5bc3cf5b700550b48047b3f010",
+    "ziglang": "0.14.1"
+  },
+  "delivery": "source-build-private-profile",
+  "features": [
+    "Full ESPHome interface",
+    "CO2, temperature, humidity and tVOC",
+    "PM control",
+    "Persistent settings",
+    "English/Russian UI",
+    "Guarded factory return",
+    "Manual remote restart after return to the factory interface"
+  ],
+  "format": "qingping-monitor1-runtime-source-v1",
+  "hardware": {
+    "architecture": "armv7l",
+    "co2_type": 3,
+    "model": "CGS1",
+    "soc": "RK3128",
+    "stock_version": "4.1.8_0287"
+  },
+  "limitations": [
+    "Initial USB/HACS installation is experimental and is not enabled by this release.",
+    "HA installation requires an administrator and the exact previous and target private builds.",
+    "Personalized ARM programs and the matching vendor Qt library stay private.",
+    "Cold power cycling, absent-AP recovery and battery transitions are not hardware-qualified for this release.",
+    "Bluetooth proxy is not implemented."
+  ],
+  "package_family": "cgs1-linux-armv7-full-runtime",
+  "profile": "monitor1-scd40",
+  "public_version": 3,
+  "qualification": {
+    "automatic_update_ready": false,
+    "exact_release_build_hardware_tested": false,
+    "existing_private_runtime_tested": true,
+    "initial_installation_ready": false
+  },
+  "release_url": "https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-scd40-v3",
+  "source": {
+    "sha256": "0a21fd5ad3152f78dcda3f867e047019395bd7f4213704efe937176b144f4382",
+    "size": 1012390,
+    "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-scd40-v3/monitor1-runtime-source.tar.gz"
+  },
+  "source_commit": "3699161f9ec5cc5bc3cf5b700550b48047b3f010",
+  "source_url": "https://github.com/ivaschru/anything-to-esphome/tree/3699161f9ec5cc5bc3cf5b700550b48047b3f010",
+  "summary": "Manual remote restart after return to the factory screen. An active transfer still blocks restart. / \u041f\u043e\u0441\u043b\u0435 \u0432\u043e\u0437\u0432\u0440\u0430\u0442\u0430 \u043a \u0437\u0430\u0432\u043e\u0434\u0441\u043a\u043e\u043c\u0443 \u044d\u043a\u0440\u0430\u043d\u0443 \u0434\u043e\u0441\u0442\u0443\u043f\u043d\u0430 \u0440\u0443\u0447\u043d\u0430\u044f \u0443\u0434\u0430\u043b\u0451\u043d\u043d\u0430\u044f \u043f\u0435\u0440\u0435\u0437\u0430\u0433\u0440\u0443\u0437\u043a\u0430. \u0412\u043e \u0432\u0440\u0435\u043c\u044f \u043f\u0435\u0440\u0435\u0434\u0430\u0447\u0438 \u043f\u0440\u043e\u0448\u0438\u0432\u043a\u0438 \u043e\u043d\u0430 \u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043d\u0430."
+}
