@@ -106,6 +106,7 @@ class Monitor1FirmwareUpdate(UpdateEntity):
         self._prepared = None
         self._pending_version = None
         self._pending_reason = None
+        self._resume = None
         self._active_version = None
         self._active_release = None
         self._install_task = None
@@ -116,6 +117,12 @@ class Monitor1FirmwareUpdate(UpdateEntity):
     def release(self):
         if self._active_release is not None:
             return self._active_release
+        if self._resume and self._resume[0] == self._monitor:
+            return self._resume[1]
+        return self._catalog_release
+
+    @property
+    def _catalog_release(self):
         if self._monitor is None:
             return None
         release = (self.coordinator.data or {}).get(self._monitor.profile)
@@ -183,13 +190,18 @@ class Monitor1FirmwareUpdate(UpdateEntity):
             self._check = self.hass.async_create_task(self._check_candidate())
 
     async def _check_candidate(self):
-        observed = self._monitor, self.release
+        # Compare the catalog observation, even while the dialog shows the
+        # interrupted target. The displayed URL, notes, action and installer
+        # must all refer to one release until that journal entry is resolved.
+        observed = self._monitor, self._catalog_release
         try:
-            ready, pending, reason = await self.installer.status(self.mac, *observed, lookup=self._esphome_entry)
+            ready, pending, reason, selected = await self.installer.status(
+                self.mac, *observed, lookup=self._esphome_entry)
         except Exception:
-            ready, pending, reason = False, self._pending_version, None
-        if self._listening and not self._active_version and observed == (self._monitor, self.release):
-            self._prepared = observed if ready else None
+            ready, pending, reason, selected = False, self._pending_version, None, self.release
+        if self._listening and not self._active_version and observed == (self._monitor, self._catalog_release):
+            self._resume = (self._monitor, selected) if pending and selected else None
+            self._prepared = (self._monitor, selected) if ready else None
             self._pending_version = pending
             self._pending_reason = reason
             self._refresh()
@@ -219,6 +231,7 @@ class Monitor1FirmwareUpdate(UpdateEntity):
             try:
                 if await self.installer.reconcile(self.mac, self._monitor, esphome):
                     self._pending_version = None
+                    self._resume = None
                     self._changed()
             except Exception:
                 raise HomeAssistantError(translation_domain="qingping_esphome", translation_key="monitor1_update_pending_review") from None
@@ -265,6 +278,7 @@ class Monitor1FirmwareUpdate(UpdateEntity):
             await self.installer.install(self.mac, monitor, release, esphome, progress)
             self._pending_version = None
             self._pending_reason = None
+            self._resume = None
             self._monitor = ConnectedMonitor(monitor.profile, str(release.public_version))
         except FirmwareError as error:
             # Keep the dialog consistent with the failure while the next
@@ -290,7 +304,7 @@ class Monitor1FirmwareUpdate(UpdateEntity):
             return ""
         english, russian = self._instructions()
         # Version numbers are independent across the S8 and SCD40 lines.
-        # Only the S8 v3 kit contains this clock change.
+        # Clock sync first shipped in S8 v3 and remains present in v4.
         if self._monitor and self._monitor.profile == "monitor1-s8" and release.public_version == 3:
             english = ("Version 3 syncs the clock with Home Assistant on connection and every hour. "
                        + english)

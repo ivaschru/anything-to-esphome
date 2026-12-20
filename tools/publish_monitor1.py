@@ -108,7 +108,7 @@ def manifest(root, revision, profile, package):
     # immutable kit must not imply that it can restart after a failed handoff.
     if version >= {"monitor1-s8": 4, "monitor1-scd40": 3}[profile]:
         features.append("Manual remote restart after return to the factory interface")
-    return {
+    result = {
         "format": FORMAT, "profile": profile, "public_version": version,
         "package_family": "cgs1-linux-armv7-full-runtime",
         "delivery": "source-build-private-profile", "source_commit": revision,
@@ -131,6 +131,15 @@ def manifest(root, revision, profile, package):
         "features": features,
         "limitations": limitations,
     }
+    # Keep earlier manifests reproducible. Publish bilingual text in both
+    # the catalog and the immutable kit for the first recovery releases.
+    if version == {"monitor1-s8": 4, "monitor1-scd40": 3}[profile]:
+        result["summary"] = (
+            "Manual remote restart after return to the factory screen. An active transfer still blocks restart. / "
+            "После возврата к заводскому экрану доступна ручная удалённая перезагрузка. "
+            "Во время передачи прошивки она заблокирована."
+        )
+    return result
 
 
 def release_files(value, package):
@@ -143,9 +152,13 @@ def release_files(value, package):
         deployment = ("For Home Assistant installation use `ports/monitor1/build_update_candidate.py` with the exact\n"
                       "`--source-ref` above. Prepare both private builds using the Monitor 1 README.\n"
                       "The source kit never starts an automatic build or installation.")
+    heading = ""
+    if "summary" in value:
+        english, russian = value["summary"].split(" / ", 1)
+        heading = f"## English\n\n{english}\n\n"
     readme = f'''# {profile} – firmware runtime {version}
 
-This is the **source-built full ESPHome runtime** for CGS1 / CO2 type {PROFILES[profile]}.
+{heading}This is the **source-built full ESPHome runtime** for CGS1 / CO2 type {PROFILES[profile]}.
 It is not an ESP32 BIN and cannot be uploaded through the Lite updater.
 
 Source commit: `{revision}`. The source archive and release.json are immutable.
@@ -168,6 +181,26 @@ Existing S8 and SCD40 private runtimes passed real sensor/UI/settings and softwa
 reboot tests. That does not establish hardware QA for newly built release bytes.
 See release.json for the exact compatibility, delivery and qualification boundary.
 '''
+    if "summary" in value:
+        readme += f"""
+## Русский
+
+{russian}
+
+Это исходники полной прошивки ESPHome для CGS1 с профилем {profile}.
+Новая функция заработает после установки. Старый сеанс на версии без
+этой функции может потребовать однократной перезагрузки прибора на месте.
+
+Для сборки используйте исходники из коммита `{revision}`, личный профиль
+прибора с правами 0600, штатную библиотеку QtCore и указанную версию SDK.
+Сохраните прежние имя, API MAC и ключ API. Следуйте инструкции в
+`ports/monitor1/BUILD_CANDIDATE.md`. Не публикуйте личные сборки.
+
+Для ручной установки через Home Assistant подготовьте обе сборки по
+`ports/monitor1/README.md` с помощью `build_update_candidate.py`.
+Загрузка исходников и сборка не запускают обновление. Эту версию на
+физическом устройстве ещё не проверяли.
+"""
     return {"monitor1-runtime-source.tar.gz": package, "release.json": encoded(value), "README.md": readme.encode()}
 
 

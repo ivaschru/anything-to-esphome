@@ -6,6 +6,7 @@ import base64
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -15,7 +16,10 @@ import time
 
 from homeassistant.helpers.storage import Store
 
-from .firmware_catalog import FirmwareError, MONITOR1_CO2_TYPES
+from .firmware_catalog import (
+    FirmwareError, MAX_INDEX_BYTES, MONITOR1_CO2_TYPES, Monitor1Release, REPOSITORY, firmware_tag,
+)
+from .firmware_update import download_public
 from .image import mac_normalize, private_ipv4
 from .monitor1_worker.preparation import PreparationError, unique_json
 from .monitor1_worker.full_ui_trial import (
@@ -49,6 +53,7 @@ DISPLAY_ERROR = "display_handoff_refused"
 RETIRING = "session_reset_requested"
 WAIT_DISPLAY = "wait_stock_display"
 WAIT_CAPTURE = "wait_original_capture"
+BEFORE_TRANSFER = (WAIT_PM, RETIRE, WAIT_DISPLAY, WAIT_CAPTURE)
 RESTART_MONITOR = "monitor1_update_display_restart"
 DISPLAY_PENDING = "monitor1_update_display_unavailable"
 REVIEW = "monitor1_update_pending_review"
@@ -626,6 +631,9 @@ class Monitor1Installer:
         self.root = Path(hass.config.path(".storage", "qingping_esphome_monitor1_updates"))
         self.store = Store(hass, 1, "qingping_esphome.monitor1_updates", private=True, atomic_writes=True)
         self.lock = asyncio.Lock()
+        # A verified data tag is immutable. Reuse its public metadata across
+        # inventory ticks, never the readiness result for a physical monitor.
+        self._prior_releases = {}
 
     def candidate_present(self, mac, monitor, release):
         # This is a bounded availability hint. Every byte is rehashed before
@@ -638,8 +646,24 @@ class Monitor1Installer:
     @staticmethod
     def before_transfer(row, monitor, release):
         # A later catalog entry does not inherit an interrupted attempt.
-        return (row.get("phase") in (WAIT_PM, RETIRE, WAIT_DISPLAY, WAIT_CAPTURE) and row.get("old_version") == monitor.version
+        return (row.get("phase") in BEFORE_TRANSFER and row.get("old_version") == monitor.version
                 and row.get("target_version") == str(release.public_version))
+
+    async def _original_release(self, profile, version):
+        """Resolve the journal's target after the public catalog moves on.
+
+        Older HA journals already pin the three artifact hashes, but do not
+        carry the source commit. Obtain it from the same immutable public
+        tag as a fresh install. Only the profile and version leave HA.
+        """
+        tag = firmware_tag(profile, version)
+        if tag not in self._prior_releases:
+            url = f"https://raw.githubusercontent.com/{REPOSITORY}/{tag}/release.json"
+            metadata = json.loads(await download_public(self.hass, url, MAX_INDEX_BYTES))
+            previous = Monitor1Release.parse(profile, metadata)
+            require(previous.public_version == version, REVIEW)
+            self._prior_releases[tag] = previous
+        return self._prior_releases[tag]
 
     async def status(self, mac, monitor, release, *, lookup=None):
         ledger = await self.store.async_load() or {}
@@ -647,14 +671,26 @@ class Monitor1Installer:
         phase = row.get("phase")
         pending = phase not in (None, "verified", "restored")
         old = row.get("old_version") if pending else None
+        target = row.get("target_version")
+        # Only a known pre-transfer interruption can resume. Updating the
+        # catalog must neither strand that attempt nor retarget it to newer
+        # bytes. A writer with an uncertain outcome still needs reconciliation.
+        if (monitor and release and phase in BEFORE_TRANSFER and old == monitor.version
+                and isinstance(target, str) and VERSION.fullmatch(target)
+                and int(old) < int(target) < release.public_version):
+            try:
+                release = await self._original_release(monitor.profile, int(target))
+            except ValueError:
+                # No guessing from a local directory if the tag is unreadable.
+                return False, old, REVIEW, release
         if not (monitor and release and int(monitor.version) < release.public_version and encryption_available()
                 and (not pending or self.before_transfer(row, monitor, release))
                 and not (phase == "restored" and row.get("target_version") == str(release.public_version))
                 and await self.hass.async_add_executor_job(self.candidate_present, mac, monitor, release)):
-            return False, old, None
+            return False, old, None, release
         if pending:
             if lookup is None:
-                return False, old, None
+                return False, old, None, release
             # Only an interrupted pre-transfer job needs this read. Reuse
             # HA's existing connection for the button hint. Never subscribe,
             # reset, clear the ledger or open a second connection on discovery.
@@ -662,17 +698,17 @@ class Monitor1Installer:
                 runtime = lookup(monitor).runtime_data
                 services = services_named(runtime.services.values(), {STATE, INSPECT, NATIVE})
                 if STATE not in services or NATIVE in services:
-                    return False, old, None
+                    return False, old, None, release
                 status = await rpc(runtime.client, services, STATE, {})
                 if phase in (WAIT_DISPLAY, WAIT_CAPTURE):
                     await display_resume(runtime.client, services, status, row)
                 else:
                     resumable_job(status, row)
             except FirmwareError as error:
-                return False, old, str(error)
+                return False, old, str(error), release
             except Exception:
-                return False, old, None
-        return True, old, None
+                return False, old, None, release
+        return True, old, None, release
 
     def device(self, mac, monitor, esphome):
         runtime = esphome.runtime_data

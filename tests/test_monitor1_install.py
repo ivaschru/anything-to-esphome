@@ -257,6 +257,7 @@ class Monitor1InstallTests(unittest.IsolatedAsyncioTestCase):
                "old_bridge": peer.old.bridge["sha256"], "target_bridge": peer.new.bridge["sha256"]}
         installer = object.__new__(m.Monitor1Installer)
         installer.lock, installer.root = asyncio.Lock(), None
+        installer._prior_releases = {}
         installer.store = Obj(async_load=AsyncMock(return_value={MAC: row}), async_save=AsyncMock())
         installer.hass = Obj(async_add_executor_job=AsyncMock(side_effect=[True, (peer.old, peer.new)]))
         installer.device = lambda *_: peer.device()
@@ -271,7 +272,7 @@ class Monitor1InstallTests(unittest.IsolatedAsyncioTestCase):
                 peer.capture_error = ""
             args = MAC, Obj(version="1"), Obj(public_version=2)
             with patch.object(m, "encryption_available", return_value=True):
-                self.assertEqual(await installer.status(*args, lookup=lambda _: entry), (True, "1", None))
+                self.assertEqual(await installer.status(*args, lookup=lambda _: entry), (True, "1", None, args[2]))
                 self.assertEqual(peer.calls, [(m.STATE, "1")])
                 installer.store.async_save.assert_not_awaited()
                 await installer.install(*args, entry, lambda _: None)
@@ -287,7 +288,7 @@ class Monitor1InstallTests(unittest.IsolatedAsyncioTestCase):
         peer.display_refusals = peer.display_reads = peer.display_before_save = 2
         args = MAC, Obj(version="1"), Obj(public_version=2)
         with patch.object(m, "encryption_available", return_value=True):
-            self.assertEqual(await installer.status(*args, lookup=lambda _: entry), (True, "1", None))
+            self.assertEqual(await installer.status(*args, lookup=lambda _: entry), (True, "1", None, args[2]))
             self.assertEqual(peer.calls, [(m.STATE, "1")])
             installer.store.async_save.assert_not_awaited()
             await installer.install(*args, entry, lambda _: None)
@@ -310,7 +311,7 @@ class Monitor1InstallTests(unittest.IsolatedAsyncioTestCase):
                 peer.display_reads = m.DISPLAY_CHECKS
             args = MAC, Obj(version="1"), Obj(public_version=2)
             with patch.object(m, "encryption_available", return_value=True):
-                self.assertEqual(await installer.status(*args, lookup=lambda _: entry), (True, "1", None))
+                self.assertEqual(await installer.status(*args, lookup=lambda _: entry), (True, "1", None, args[2]))
                 reason = m.RESTART_MONITOR if before_reset else m.DISPLAY_PENDING
                 with self.assertRaisesRegex(m.FirmwareError, reason):
                     await installer.install(*args, entry, lambda _: None)
@@ -323,7 +324,7 @@ class Monitor1InstallTests(unittest.IsolatedAsyncioTestCase):
                     # The actual v2 status stays RETURNED, even when a cached
                     # refusal is the only reason a previous run stopped.
                     self.assertEqual(await installer.status(*args, lookup=lambda _: entry),
-                                     (False, "1", m.RESTART_MONITOR))
+                                     (False, "1", m.RESTART_MONITOR, args[2]))
                     calls = list(peer.calls)
                     self.assertFalse(await installer.reconcile(MAC, args[1], entry))
                     self.assertEqual(peer.calls, calls)
@@ -333,8 +334,8 @@ class Monitor1InstallTests(unittest.IsolatedAsyncioTestCase):
                 peer.display_reads = 1
                 installer.hass.async_add_executor_job.side_effect = [True, True, (peer.old, peer.new)]
                 self.assertEqual(await installer.status(*args, lookup=lambda _: entry),
-                                 (False, "1", m.DISPLAY_PENDING))
-                self.assertEqual(await installer.status(*args, lookup=lambda _: entry), (True, "1", None))
+                                 (False, "1", m.DISPLAY_PENDING, args[2]))
+                self.assertEqual(await installer.status(*args, lookup=lambda _: entry), (True, "1", None, args[2]))
                 self.assertNotIn(("ota", "2"), peer.calls)
                 await installer.install(*args, entry, lambda _: None)
                 self.assertEqual(peer.calls.count((m.RESET, "1")), m.DISPLAY_CHECKS if before_reset else 1)
@@ -380,7 +381,7 @@ class Monitor1InstallTests(unittest.IsolatedAsyncioTestCase):
             peer.status = lambda: status
             args = MAC, Obj(version="1"), Obj(public_version=2)
             with self.subTest(change=change), patch.object(m, "encryption_available", return_value=True):
-                ready, pending, _ = await installer.status(*args, lookup=lambda _: entry)
+                ready, pending, _, _ = await installer.status(*args, lookup=lambda _: entry)
                 self.assertEqual((ready, pending), (change in ("changed_after_hint", "changed_store"), "1"))
                 if change == "changed_after_hint":
                     peer.display_reads = 1
@@ -398,13 +399,13 @@ class Monitor1InstallTests(unittest.IsolatedAsyncioTestCase):
         peer.lost_reset = True
         args = MAC, Obj(version="1"), Obj(public_version=2)
         with patch.object(m, "encryption_available", return_value=True):
-            self.assertEqual(await installer.status(*args, lookup=lambda _: entry), (True, "1", None))
+            self.assertEqual(await installer.status(*args, lookup=lambda _: entry), (True, "1", None, args[2]))
             with self.assertRaises(m.FirmwareError):
                 await installer.install(*args, entry, lambda _: None)
             saved = installer.store.async_save.await_args.args[0]
             self.assertEqual(saved[MAC]["phase"], m.RETIRING)
             installer.store.async_load.return_value = saved
-            self.assertEqual(await installer.status(*args, lookup=lambda _: entry), (False, "1", None))
+            self.assertEqual(await installer.status(*args, lookup=lambda _: entry), (False, "1", None, args[2]))
             with self.assertRaises(m.FirmwareError):
                 await installer.install(*args, entry, lambda _: None)
         self.assertEqual(peer.calls.count((m.RESET, "1")), 1)
@@ -433,7 +434,7 @@ class Monitor1InstallTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(change=change), patch.object(m, "encryption_available", return_value=True):
                 # The button is only a hint. Changed files and the boot ID
                 # are checked on click, before the first firmware transfer.
-                ready, pending, _ = await installer.status(*args, lookup=lambda _: entry)
+                ready, pending, _, _ = await installer.status(*args, lookup=lambda _: entry)
                 self.assertEqual((ready, pending), (change in ("new_pair", "new_boot"), "1"))
                 installer.hass.async_add_executor_job.side_effect = [(peer.old, peer.new)]
                 with self.assertRaises(m.FirmwareError):

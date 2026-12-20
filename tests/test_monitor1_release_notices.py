@@ -66,7 +66,7 @@ class Monitor1UpdateTests(unittest.IsolatedAsyncioTestCase):
         # the actual integration's release instance for the real entity.
         from custom_components.qingping_esphome.firmware_catalog import Monitor1Release
         release = Monitor1Release(**vars(releases[monitor.profile]))
-        installer = SimpleNamespace(status=AsyncMock(return_value=(True, None, None)), install=AsyncMock())
+        installer = SimpleNamespace(status=AsyncMock(return_value=(True, None, None, release)), install=AsyncMock())
         entity = Monitor1FirmwareUpdate(SimpleNamespace(data={monitor.profile: release}), mac, monitor, installer)
         entry = SimpleNamespace(unique_id=mac, data={"noise_psk": "fixture-only"}, runtime_data=SimpleNamespace(
             available=True, device_info=DeviceInfo(mac_address=mac, project_name="ivaschru.qingping_monitor1_s8", project_version="1")))
@@ -86,7 +86,7 @@ class Monitor1UpdateTests(unittest.IsolatedAsyncioTestCase):
             installer.install.assert_not_awaited()
             # A confirmed interruption retains the old display version
             # while granting the same manual action, with no background OTA.
-            installer.status.return_value = (True, "1", None)
+            installer.status.return_value = (True, "1", None, release)
             await entity._check_candidate()
             self.assertTrue(entity.supported_features & UpdateEntityFeature.INSTALL)
             self.assertIn("continue", entity.release_summary)
@@ -97,7 +97,7 @@ class Monitor1UpdateTests(unittest.IsolatedAsyncioTestCase):
                 ("monitor1_update_display_unavailable", "diagnostics", "диагностика"),
                 ("monitor1_update_pm_unavailable", "PM control", "контроллера частиц"),
             ):
-                installer.status.return_value = (False, "1", reason)
+                installer.status.return_value = (False, "1", reason, release)
                 await entity._check_candidate()
                 self.assertFalse(entity.supported_features & UpdateEntityFeature.INSTALL)
                 for text in (entity.release_summary, await entity.async_release_notes()):
@@ -105,12 +105,83 @@ class Monitor1UpdateTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn("Select Update", text)
                     self.assertNotIn("Нажмите", text)
                 self.assertLessEqual(len(entity.release_summary), 255)
-            installer.status.return_value = (True, "1", None)
+            installer.status.return_value = (True, "1", None, release)
             await entity._check_candidate()
             installer.install.assert_not_awaited()
             await entity.async_install("2", False)
         self.assertEqual(installer.install.await_args.args[:4], (mac, monitor, release, entry))
         self.assertEqual(entity.installed_version, "2")
+
+    async def test_an_interrupted_transition_survives_catalog_advancement(self):
+        from homeassistant.components.update import UpdateEntityFeature
+        from homeassistant.core import Context
+        from homeassistant.exceptions import HomeAssistantError
+        from custom_components.qingping_esphome import monitor1_install as m
+        from custom_components.qingping_esphome.monitor1_update import ConnectedMonitor, Monitor1FirmwareUpdate
+
+        # Simulate a fresh HA process after the catalog advanced. No current
+        # entity or in-memory release survives, only the original journal.
+        for profile, co2, old, target in (("monitor1-s8", 2, "2", 3), ("monitor1-scd40", 3, "1", 2)):
+            mac = "021122334455"
+            monitor = ConnectedMonitor(profile, old)
+            latest = m.Monitor1Release.parse(profile, source_release(profile, target + 1, co2))
+            original = source_release(profile, target, co2)
+            selected = m.Monitor1Release.parse(profile, original)
+            row = {"phase": m.WAIT_DISPLAY, "target_version": str(target), "old_version": old}
+            installer = object.__new__(m.Monitor1Installer)
+            installer._prior_releases = {}
+            installer.hass = SimpleNamespace(async_add_executor_job=AsyncMock(return_value=True),
+                                            auth=SimpleNamespace(async_get_user=AsyncMock(
+                                                return_value=SimpleNamespace(is_admin=True))))
+            installer.store = SimpleNamespace(async_load=AsyncMock(return_value={mac: row}), async_save=AsyncMock())
+            installer.install = AsyncMock()
+            entity = Monitor1FirmwareUpdate(SimpleNamespace(data={profile: latest}), mac, monitor, installer)
+            entity.hass, entity._listening = installer.hass, True
+            entity._context = Context(user_id="a" * 32)
+            entry = SimpleNamespace(runtime_data=SimpleNamespace(
+                services={1: SimpleNamespace(name=m.STATE)}, client=Mock()))
+            with (patch.object(m, "download_public", AsyncMock(return_value=json.dumps(original).encode())) as get,
+                  patch.object(m, "encryption_available", return_value=True),
+                  patch.object(m, "rpc", AsyncMock(return_value={})),
+                  patch.object(m, "display_resume", AsyncMock(side_effect=[m.FirmwareError(m.RESTART_MONITOR), None])),
+                  patch.object(entity, "_esphome_entry", return_value=entry),
+                  patch.object(entity, "async_write_ha_state"), patch.object(entity, "_schedule_check")):
+                await entity._check_candidate()
+                self.assertEqual(entity.latest_version, str(target))
+                self.assertFalse(entity.supported_features & UpdateEntityFeature.INSTALL)
+                self.assertIn("перезапустите сам монитор", entity.release_summary)
+                await entity._check_candidate()
+                self.assertEqual(entity.release_url, selected.release_url)
+                self.assertIn(selected.release_url, await entity.async_release_notes())
+                self.assertTrue(entity.supported_features & UpdateEntityFeature.INSTALL)
+                get.assert_awaited_once_with(installer.hass, f"https://raw.githubusercontent.com/{m.REPOSITORY}/"
+                                             f"firmware-{profile}-v{target}/release.json", m.MAX_INDEX_BYTES)
+                installer.store.async_save.assert_not_awaited()
+                with self.assertRaises(HomeAssistantError):
+                    await entity.async_install(str(target + 1), False)
+                installer.install.assert_not_awaited()
+                await entity.async_install(None, False)
+                self.assertEqual(installer.install.await_args.args[:4], (mac, monitor, selected, entry))
+                self.assertEqual((entity.installed_version, entity.latest_version), (str(target), str(target + 1)))
+
+    async def test_wrong_or_unavailable_older_tag_cannot_redirect_an_interrupted_attempt(self):
+        from custom_components.qingping_esphome import monitor1_install as m
+        from custom_components.qingping_esphome.monitor1_update import ConnectedMonitor
+        monitor = ConnectedMonitor("monitor1-s8", "2")
+        latest = m.Monitor1Release.parse(monitor.profile, source_release(monitor.profile, 4, 2))
+        row = {"phase": m.WAIT_CAPTURE, "old_version": "2", "target_version": "3"}
+        installer = object.__new__(m.Monitor1Installer)
+        installer._prior_releases, installer.hass = {}, Mock()
+        installer.store = SimpleNamespace(async_load=AsyncMock(return_value={"fixture": row}))
+        for body in (b"", json.dumps(source_release("monitor1-scd40", 3, 3)).encode(),
+                     json.dumps(source_release(monitor.profile, 4, 2)).encode()):
+            with patch.object(m, "download_public", AsyncMock(return_value=body)):
+                self.assertEqual(await installer.status("fixture", monitor, latest), (False, "2", m.REVIEW, latest))
+                self.assertEqual(installer._prior_releases, {})
+        row["phase"] = "replace_bridge"
+        with patch.object(m, "download_public", AsyncMock()) as get:
+            self.assertEqual(await installer.status("fixture", monitor, latest), (False, "2", None, latest))
+            get.assert_not_awaited()
 
     async def test_late_esphome_connection_uses_its_own_source_line_without_install(self):
         from aioesphomeapi import DeviceInfo
@@ -236,7 +307,8 @@ class MonitorDeviceTests(unittest.IsolatedAsyncioTestCase):
                                   scan_interval=timedelta(minutes=1), entity_namespace=None)
         platform.config_entry = self.owner
         coordinator = SimpleNamespace(data=parse_monitor1_releases(index()), async_add_listener=Mock())
-        installer = SimpleNamespace(status=AsyncMock(return_value=(True, None, None)), install=AsyncMock())
+        installer = SimpleNamespace(status=AsyncMock(side_effect=lambda mac, monitor, latest, **kwargs:
+                                                  (True, None, None, latest)), install=AsyncMock())
         created = []
         with patch("custom_components.qingping_esphome.monitor1_update.async_track_time_interval") as timer:
             track_monitor1_updates(self.hass, self.owner, coordinator, created.extend, installer)

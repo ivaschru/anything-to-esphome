@@ -66,8 +66,8 @@ See the [Monitor 1 USB instructions](apps/monitor1_usb/README.md)
 | **Lite / CGDN1**, original stock 4.3.4, HW 0001 | ESP32, direct I²C | CO₂/T/RH, display and HA verified; **PM OFF does not stop the fan on the tested unit** | **[Firmware 5](https://github.com/ivaschru/anything-to-esphome/tree/firmware-lite-434-v5)**, profile `lite-434`; experimental factory Bluetooth/MQTT selects only its own template; native updates stay independent |
 | **Lite / CGDN1**, stock 4.2.1, HW 0001 | ESP32 + MCU | [UART receiver and strict raw decoder](ports/lite-mcu4x/) | In development; no installation image |
 | **Sonoff S60TPF**, stock 1.2.0, SN-ESP32C3-S60-01 | ESP32-C3 | Encrypted API, meter calibration, optional BLE proxy and native OTA | [Firmware 1](https://github.com/ivaschru/anything-to-esphome/tree/firmware-sonoff-s60tpf-v1); experimental eWeLink/LAN wizard with private factory backup/history/recovery |
-| **Monitor 1 / CGS1**, S8, co2_type=2 | Linux ARMv7 | Stock bridge and full UI, hardware-tested | [Runtime 3 source kit](docs/MONITOR1_RELEASES.md); experimental computer/server USB wizard with a private build; untouched-device qualification outstanding |
-| **Monitor 1 / CGS1**, SCD40, co2_type=3 | Linux ARMv7 | Separate CO₂ backend, hardware-tested | [Runtime 2 source kit](docs/MONITOR1_RELEASES.md); experimental computer/server USB wizard with a private build; untouched-device qualification outstanding |
+| **Monitor 1 / CGS1**, S8, co2_type=2 | Linux ARMv7 | Stock bridge and full UI, hardware-tested | [Runtime 4 source kit](docs/MONITOR1_RELEASES.md); experimental computer/server USB wizard with a private build; untouched-device qualification outstanding |
+| **Monitor 1 / CGS1**, SCD40, co2_type=3 | Linux ARMv7 | Separate CO₂ backend, hardware-tested | [Runtime 3 source kit](docs/MONITOR1_RELEASES.md); experimental computer/server USB wizard with a private build; untouched-device qualification outstanding |
 | Monitor 1, SCD30 / unknown revision | Linux | Needs verification | Unavailable |
 | **Monitor 2** | Separate Linux-host research | [Primary sources, ADB entry and remaining evidence](ports/monitor2/) | Unavailable |
 
@@ -226,7 +226,7 @@ for profile boundaries, integrity checks and recovery.
 
 ### Finding the firmware control
 
-In Anything to ESPHome 0.3.17, both Lite profiles and both Monitor 1 profiles
+In Anything to ESPHome 0.3.18, both Lite profiles and both Monitor 1 profiles
 use the existing ESPHome device for installer updates. The integration moves
 the existing update entity, preserving its ID and custom name. An offline
 Lite can be matched by its saved ESPHome entry. If the device appears later,
@@ -304,7 +304,7 @@ compatible hardware profile. The repository/HACS version is separate. Exact
 UI/build identifiers and a monotonic OTA revision remain internal verification
 metadata; an old device is not relabelled or reflashed merely to change a label.
 Lite 1 has passed one physical upgrade and automatic HA adoption check.
-Monitor 1 has separate [S8 v3 and SCD40 v2 source kits](docs/MONITOR1_RELEASES.md). Manual installation from Home Assistant requires both private builds. See [the release contract](docs/FIRMWARE_VERSIONING.md) for
+Monitor 1 has separate [S8 v4 and SCD40 v3 source kits](docs/MONITOR1_RELEASES.md). Manual installation from Home Assistant requires both private builds. See [the release contract](docs/FIRMWARE_VERSIONING.md) for
 qualification, unsupported boards and current preparation limits.
 
 The product direction is full ESPHome only for Lite, Monitor 1 and Monitor 2.

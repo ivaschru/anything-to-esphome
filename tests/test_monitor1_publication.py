@@ -109,6 +109,9 @@ class RuntimePublicationTests(unittest.TestCase):
         lines = json.loads(path.read_text())
         for item in self.values:
             self.assertTrue(any("remote restart" in feature for feature in item["features"]))
+            readme = publisher.release_files(item, self.package)["README.md"].decode()
+            for text in (readme, item["summary"]):
+                self.assertLess(text.index("Manual remote restart"), text.index("удалённая перезагрузка"))
         for profile, version in (("monitor1-s8", 3), ("monitor1-scd40", 2)):
             lines["profiles"][profile]["public_version"] = version
         path.write_text(json.dumps(lines))
@@ -117,6 +120,7 @@ class RuntimePublicationTests(unittest.TestCase):
         for profile in lines["profiles"]:
             old = publisher.manifest(self.root, previous, profile, package)
             self.assertFalse(any("remote restart" in feature for feature in old["features"]))
+            self.assertNotIn("summary", old)
 
     def test_atomic_two_profile_publication_and_idempotent_readback(self):
         result = self.publish()

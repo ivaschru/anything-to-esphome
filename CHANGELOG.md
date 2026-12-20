@@ -1,8 +1,13 @@
-## Unreleased – Monitor 1 display recovery
+## 0.3.18 – Monitor 1 display recovery and interrupted updates
 
 ### English
 
-- Monitor 1 S8 4 and SCD40 3 development builds allow a manual remote
+- If a Monitor 1 update stopped before transfer, the installer keeps the
+  original target even after a newer release appears. For example, finish
+  the interrupted S8 update from 2 to 3 before starting 4. Keep both
+  private builds and the update history. After updating this integration
+  in HACS, restart Home Assistant Core and wait for ESPHome to reconnect.
+- The separate Monitor 1 S8 4 and SCD40 3 firmware kits allow a manual remote
   restart after the factory interface takes control again, even if the
   next display check fails. An active upload still blocks restart.
   Older firmware needs a local restart in this situation.
@@ -13,7 +18,13 @@
 
 ### Русский
 
-- В разрабатываемых прошивках Monitor 1 для S8 (4) и SCD40 (3) после
+- Если обновление Monitor 1 прервалось до передачи прошивки, установщик
+  сохраняет выбранную версию даже после выхода следующей. Например,
+  можно завершить переход S8 с 2 на 3, а затем отдельно перейти на 4.
+  Сохраните обе персональные сборки и историю обновления. После обновления
+  интеграции через HACS перезапустите Home Assistant Core и дождитесь
+  подключения ESPHome.
+- В отдельных прошивках Monitor 1 для S8 (4) и SCD40 (3) после
   возврата к заводскому интерфейсу можно удалённо перезагрузить монитор,
   даже если следующая проверка экрана не прошла. Во время передачи прошивки
   перезагрузка заблокирована. На прежних версиях в этой ситуации нужно

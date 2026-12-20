@@ -11,6 +11,14 @@ Anything to ESPHome still handles the catalog, private builds and manual
 installation. Keep the integration installed. Moving the control does not
 install firmware or change the device's network settings.
 
+## S8 runtime 4 and SCD40 runtime 3
+
+The [S8 4](https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-s8-v4)
+and [SCD40 3](https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-scd40-v3)
+source kits add manual remote restart after return to the factory interface.
+S8 retains the clock synchronization introduced in version 3. Neither kit
+has been tested on hardware at this exact revision.
+
 ## S8 runtime 3
 
 The full UI synchronizes the Linux clock through the encrypted ESPHome API
@@ -23,7 +31,8 @@ used by the display, independently of the monotonic uptime counter.
 For a manual update, prepare the exact [S8 version 2](https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-s8-v2)
 and [S8 version 3](https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-s8-v3)
 builds under `2/` and `3/` on Home Assistant. Select **Install** on the
-existing device's update entity. SCD40 remains on its own version 2.
+existing device's update entity to continue an interrupted 2 to 3 update.
+A new installation uses the current release for its own hardware profile.
 
 ## Hardware profiles
 
@@ -64,7 +73,13 @@ the monitor has only reported the previous failure. Stop retrying. Keep
 both private bundles and the installation history. Restarting Home Assistant
 Core cannot clear the monitor's session.
 
-**In development.** The installer can recognize the original stock bridge
+**From 0.3.18**, a resumable update stopped before transfer keeps its
+original target when the catalog advances. The installer reads the original
+profile tag's release.json. If it cannot confirm that release, installation
+stays unavailable. An interrupted S8 update from 2 to 3 still targets 3 even
+when 4 is available. After completion, prepare the next build separately.
+
+The installer can recognize the original stock bridge
 after an owner restart. When the dialog specifically requests it, restart
 the monitor once without resetting settings and wait for ESPHome to reconnect.
 The factory interface can remain visible. The installer checks the idle
@@ -72,7 +87,7 @@ bridge and display without starting a transfer. If the check passes, open
 **Firmware** and select **Update** once. A persistent refusal needs diagnosis.
 Never clear the journal or repeatedly restart the monitor.
 
-### Manual remote restart after return (in development)
+### Manual remote restart after return
 
 The running bridge must already include the recovery change (S8 4 or
 SCD40 3). Preparing one of those kits on Home Assistant cannot change
@@ -115,13 +130,13 @@ different target release requires separate diagnosis.
 From a clean archive of a reviewed committed source:
 
 ```sh
-python tools/publish_monitor1.py --profile monitor1-s8 --source-commit <full-source-SHA>
+python tools/publish_monitor1.py --profile both --source-commit <full-source-SHA>
 # Review the exact source/profile/package hashes before the authorized write:
-python tools/publish_monitor1.py --profile monitor1-s8 --source-commit <full-source-SHA> --publish
+python tools/publish_monitor1.py --profile both --source-commit <full-source-SHA> --publish
 ```
 
 `--profile monitor1-s8` or `monitor1-scd40` publishes one line. Default is a dry
-run. The next publication would add create-only tags `firmware-monitor1-s8-v4` and/or
+run. Publishing both creates immutable tags `firmware-monitor1-s8-v4` and
 `firmware-monitor1-scd40-v3` plus a catalog CAS in one atomic Git push. Existing
 identical publication reconciles; published versions cannot change. A later
 source change needs the next public number in `ports/monitor1/release-versions.json`.

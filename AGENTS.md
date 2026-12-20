@@ -39,7 +39,15 @@
   directory to avoid stale Home Assistant service worker responses. Resolve
   the embedded USB wizard HTML and modules under that same versioned directory.
   Retain the unversioned static route for existing clients.
-- Monitor 1 S8 v4 and SCD40 v3 are development sources. Only a monitor
+- From HACS 0.3.18, preserve the original Monitor 1 target for a
+  resumable pre-transfer journal entry if the catalog advances. Load only
+  that immutable profile tag's release.json with download_public. Verify
+  its release line, version and source. Never retarget an attempt, accept
+  a local directory as release authority or retry an uncertain writer.
+  The dialog, notes and manual installation must all select the same kit.
+  After completion show the latest catalog again. Test both CO2 profiles,
+  an unavailable tag and the 2 to 3 transition while S8 4 is current.
+- Monitor 1 S8 v4 and SCD40 v3 support manual recovery. Only a monitor
   running the new bridge can use full_runtime_reboot_core_device after a
   completed return. Use core_boot_id from fresh full_runtime_status.
   Require the exact returned or reset boot job and a stored off mode for
@@ -52,8 +60,8 @@
 - Monitor 1 S8 runtime v3 uses ESPHome Home Assistant time in the durable
   native profile. The panel and full_native_status.wall_time_unix read the
   Linux wall clock. Keep all supervision deadlines monotonic. The stock
-  bridge and independent SCD40 v2 release stay outside this change. Publish
-  only --profile monitor1-s8 and verify the hourly interval in generated
+  bridge and independent SCD40 v2 release stayed outside the clock change.
+  Keep this clock feature specific to S8 and verify the interval in generated
   ESPHome code. Keep hardware verification separate from the source release.
 - The HA Monitor 1 installer checks two increasing guardian_generations
   samples within one native session. Report actual sent PULSE sequences
