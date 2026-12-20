@@ -12,6 +12,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from .firmware_catalog import FirmwareError, MONITOR1_CO2_TYPES, Monitor1Release
 from .firmware_device import bind_device, esphome_device
 from .image import mac_normalize
+from .monitor1_install import DISPLAY_PENDING, RESTART_MONITOR
 
 PROJECTS = {f"ivaschru.qingping_{profile.replace('-', '_')}": profile for profile in MONITOR1_CO2_TYPES}
 
@@ -104,6 +105,7 @@ class Monitor1FirmwareUpdate(UpdateEntity):
         self._listening = False
         self._prepared = None
         self._pending_version = None
+        self._pending_reason = None
         self._active_version = None
         self._active_release = None
         self._install_task = None
@@ -144,6 +146,15 @@ class Monitor1FirmwareUpdate(UpdateEntity):
             if self.supported_features & UpdateEntityFeature.INSTALL:
                 return ("Select Update to recheck the monitor and continue.",
                         "Нажмите «Обновить», чтобы повторно проверить монитор и продолжить установку.")
+            if self._pending_reason == RESTART_MONITOR:
+                return ("No firmware sent. Restart the monitor once without a factory reset. Wait for the display check.",
+                        "Прошивка не отправлена. Один раз перезапустите сам монитор без сброса настроек. Дождитесь проверки экрана.")
+            if self._pending_reason == DISPLAY_PENDING:
+                return ("Display check failed. Keep the monitor on. If this persists, diagnostics are needed.",
+                        "Экран не прошёл проверку. Оставьте монитор включённым. Если отказ сохраняется, нужна диагностика.")
+            if self._pending_reason == "monitor1_update_pm_unavailable":
+                return ("Waiting for PM control. Leave the monitor on.",
+                        "Ожидание готовности контроллера частиц. Оставьте монитор включённым.")
             return ("Check the previous installation before continuing.",
                     "Перед продолжением проверьте результат предыдущей установки.")
         if self.supported_features & UpdateEntityFeature.INSTALL:
@@ -174,12 +185,13 @@ class Monitor1FirmwareUpdate(UpdateEntity):
     async def _check_candidate(self):
         observed = self._monitor, self.release
         try:
-            ready, pending = await self.installer.status(self.mac, *observed, lookup=self._esphome_entry)
+            ready, pending, reason = await self.installer.status(self.mac, *observed, lookup=self._esphome_entry)
         except Exception:
-            ready, pending = False, self._pending_version
+            ready, pending, reason = False, self._pending_version, None
         if self._listening and not self._active_version and observed == (self._monitor, self.release):
             self._prepared = observed if ready else None
             self._pending_version = pending
+            self._pending_reason = reason
             self._refresh()
             self.async_write_ha_state()
 
@@ -252,8 +264,14 @@ class Monitor1FirmwareUpdate(UpdateEntity):
         try:
             await self.installer.install(self.mac, monitor, release, esphome, progress)
             self._pending_version = None
+            self._pending_reason = None
             self._monitor = ConnectedMonitor(monitor.profile, str(release.public_version))
         except FirmwareError as error:
+            # Keep the dialog consistent with the failure while the next
+            # read-only check is pending, even on the first installation.
+            if str(error) in (RESTART_MONITOR, DISPLAY_PENDING):
+                self._pending_version = monitor.version
+                self._pending_reason = str(error)
             raise HomeAssistantError(translation_domain="qingping_esphome", translation_key=str(error)) from None
         except Exception:
             raise HomeAssistantError(translation_domain="qingping_esphome", translation_key="monitor1_update_unverified") from None

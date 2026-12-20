@@ -1,3 +1,18 @@
+## Unreleased – Monitor 1 display recovery
+
+### English
+
+- A previous display refusal no longer makes the Update button reappear.
+  When the monitor cannot check the display until it restarts, the dialog
+  explains how to restart it once without resetting settings. Installation
+  remains manual after a successful check.
+
+### Русский
+
+- После повторного отказа экрана кнопка «Обновить» остаётся недоступной.
+  Если для новой проверки нужен перезапуск монитора, в окне обновления
+  появится подсказка. После успешной проверки установку запускает владелец.
+
 ## 0.3.17 – Monitor 1 display handoff and Lite firmware cards
 
 ### English

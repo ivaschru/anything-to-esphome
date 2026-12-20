@@ -92,7 +92,8 @@
   resume wait_stock_pm with its nonce, or legacy retire_original_session
   without a saved nonce only for a confirmed PM refusal in the same terminal
   stock state. Recheck both bundles and the original boot before Host OTA.
-  Discovery may use HA's existing ESPHome client for that status hint alone.
+  Discovery may use HA's existing ESPHome client for status and an idle
+  read-only display inspection on a pending pre-transfer checkpoint.
   Never reset, transfer or restart on discovery or retry uncertain writes.
   A 0.3.16 display_handoff_refused interruption needs its exact saved nonce,
   unchanged terminal session and private builds. For new requests distinguish
@@ -104,6 +105,16 @@
   skip a hardware check. Keep the USB trial's single preflight and separate
   timeout. Edit shared code in apps/monitor1_usb/rootfs, then regenerate
   with python tools/monitor1-usb/package_core.py and verify with --check.
+  After repeated display refusals, phase 7 in v2 is historical. The
+  read-only inspector returns idle_bridge_required there. Keep Install
+  unavailable and distinguish a manual monitor restart from a Core restart.
+  Only wait_stock_display and wait_original_capture may rejoin an idle
+  original bridge after a new Linux boot. Require disabled autostart, the
+  original pair, an empty stage, fresh display inspection and the original
+  bridge hash. Check both private builds and storage again on an admin
+  click. Use that boot for staging and final reboot verification. Never
+  clear history or repeat return/reset. Test a refusal that outlives every
+  retry, including after restart. A software peer cannot qualify hardware.
   Renew the Monitor 1 OTA budget on acknowledged blocks only. Keep the ESP32
   total timeout intact. Cover both paths in test_monitor1_install.py and
   test_firmware_updates.py.

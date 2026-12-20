@@ -105,8 +105,11 @@
     "monitor1_update_disconnect_unverified": {
       "message": "Could not confirm closure of the update connection."
     },
+    "monitor1_update_display_restart": {
+      "message": "Monitor 1 could not hand over the display. No firmware was sent. Restart the monitor once without a factory reset. The integration will check the display when ESPHome reconnects. Installation stays manual."
+    },
     "monitor1_update_display_unavailable": {
-      "message": "Monitor 1 could not confirm display handoff. No firmware was sent. Keep the monitor powered on. You can continue when Update is available."
+      "message": "Display check failed. No firmware was sent. Keep the monitor powered on and preserve the update history. A persistent refusal needs diagnostics."
     },
     "monitor1_update_identity_changed": {
       "message": "The encrypted Monitor 1 identity changed."

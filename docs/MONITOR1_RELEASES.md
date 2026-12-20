@@ -59,13 +59,18 @@ private bundle for USB recovery when the bridge does not respond. See the
 
 ### Continuing after a display handoff refusal
 
-If version 0.3.16 stopped before sending firmware, keep the monitor powered
-on. Install Anything to ESPHome 0.3.17 in HACS, restart Home Assistant Core
-and wait for ESPHome to reconnect. Open **Firmware** and select **Update**
-once when the installer confirms the saved session. The installer waits for
-the display check to pass. An unresolved conflict stops the transfer.
-If the refusal persists, keep both private bundles and the installation
-history for diagnosis. Never clear the journal to force an update.
+On 0.3.17 a repeated refusal can leave **Update** available even though
+the monitor has only reported the previous failure. Stop retrying. Keep
+both private bundles and the installation history. Restarting Home Assistant
+Core cannot clear the monitor's session.
+
+**In development.** The installer can recognize the original stock bridge
+after an owner restart. When the dialog specifically requests it, restart
+the monitor once without resetting settings and wait for ESPHome to reconnect.
+The factory interface can remain visible. The installer checks the idle
+bridge and display without starting a transfer. If the check passes, open
+**Firmware** and select **Update** once. A persistent refusal needs diagnosis.
+Never clear the journal or repeatedly restart the monitor.
 
 ### Continuing after a stock PM delay
 

@@ -66,7 +66,7 @@ class Monitor1UpdateTests(unittest.IsolatedAsyncioTestCase):
         # the actual integration's release instance for the real entity.
         from custom_components.qingping_esphome.firmware_catalog import Monitor1Release
         release = Monitor1Release(**vars(releases[monitor.profile]))
-        installer = SimpleNamespace(status=AsyncMock(return_value=(True, None)), install=AsyncMock())
+        installer = SimpleNamespace(status=AsyncMock(return_value=(True, None, None)), install=AsyncMock())
         entity = Monitor1FirmwareUpdate(SimpleNamespace(data={monitor.profile: release}), mac, monitor, installer)
         entry = SimpleNamespace(unique_id=mac, data={"noise_psk": "fixture-only"}, runtime_data=SimpleNamespace(
             available=True, device_info=DeviceInfo(mac_address=mac, project_name="ivaschru.qingping_monitor1_s8", project_version="1")))
@@ -86,12 +86,27 @@ class Monitor1UpdateTests(unittest.IsolatedAsyncioTestCase):
             installer.install.assert_not_awaited()
             # A confirmed interruption retains the old display version
             # while granting the same manual action, with no background OTA.
-            installer.status.return_value = (True, "1")
+            installer.status.return_value = (True, "1", None)
             await entity._check_candidate()
             self.assertTrue(entity.supported_features & UpdateEntityFeature.INSTALL)
             self.assertIn("continue", entity.release_summary)
             self.assertIn("продолжить", await entity.async_release_notes())
             self.assertEqual(entity.installed_version, "1")
+            for reason, english, russian in (
+                ("monitor1_update_display_restart", "Restart the monitor once", "перезапустите сам монитор"),
+                ("monitor1_update_display_unavailable", "diagnostics", "диагностика"),
+                ("monitor1_update_pm_unavailable", "PM control", "контроллера частиц"),
+            ):
+                installer.status.return_value = (False, "1", reason)
+                await entity._check_candidate()
+                self.assertFalse(entity.supported_features & UpdateEntityFeature.INSTALL)
+                for text in (entity.release_summary, await entity.async_release_notes()):
+                    self.assertLess(text.index(english), text.index(russian))
+                    self.assertNotIn("Select Update", text)
+                    self.assertNotIn("Нажмите", text)
+                self.assertLessEqual(len(entity.release_summary), 255)
+            installer.status.return_value = (True, "1", None)
+            await entity._check_candidate()
             installer.install.assert_not_awaited()
             await entity.async_install("2", False)
         self.assertEqual(installer.install.await_args.args[:4], (mac, monitor, release, entry))
@@ -221,7 +236,7 @@ class MonitorDeviceTests(unittest.IsolatedAsyncioTestCase):
                                   scan_interval=timedelta(minutes=1), entity_namespace=None)
         platform.config_entry = self.owner
         coordinator = SimpleNamespace(data=parse_monitor1_releases(index()), async_add_listener=Mock())
-        installer = SimpleNamespace(status=AsyncMock(return_value=(True, None)), install=AsyncMock())
+        installer = SimpleNamespace(status=AsyncMock(return_value=(True, None, None)), install=AsyncMock())
         created = []
         with patch("custom_components.qingping_esphome.monitor1_update.async_track_time_interval") as timer:
             track_monitor1_updates(self.hass, self.owner, coordinator, created.extend, installer)

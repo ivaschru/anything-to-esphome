@@ -49,6 +49,9 @@ DISPLAY_ERROR = "display_handoff_refused"
 RETIRING = "session_reset_requested"
 WAIT_DISPLAY = "wait_stock_display"
 WAIT_CAPTURE = "wait_original_capture"
+RESTART_MONITOR = "monitor1_update_display_restart"
+DISPLAY_PENDING = "monitor1_update_display_unavailable"
+REVIEW = "monitor1_update_pending_review"
 # Give transient display owners time to exit. Each request still performs
 # the bridge's complete stock and display inspection before changing state.
 DISPLAY_CHECKS = 5
@@ -256,6 +259,55 @@ def stock_pending(body):
             and body.get("error") in (PM_ERROR, DISPLAY_ERROR))
 
 
+async def display_resume(client, services, status, row):
+    """Re-admit a stopped, pre-transfer update using read-only bridge evidence.
+
+    In the returned coordinator, v2 only reports the *last* capture error.
+    inspect_start requires IDLE and new_session is a writer. A matching
+    historical rejection cannot tell HA that it is safe to offer Update.
+    A real monitor restart loses the RAM job and preserves disabled autostart.
+    Only the explicit pre-transfer checkpoints can use that new idle bridge.
+    """
+    job = row.get("original_job")
+    require(row["phase"] in (WAIT_DISPLAY, WAIT_CAPTURE) and known_boot(row.get("old_boot"))
+            and isinstance(job, str) and NONCE.fullmatch(job) and job != "0" * 16, REVIEW)
+    if status.get("phase") == 7:
+        # Do not prescribe a restart for an unrelated job or an unknown ACK.
+        require(row["phase"] == WAIT_DISPLAY and resumable_job(status, row) == job, REVIEW)
+        raise FirmwareError(RESTART_MONITOR)
+
+    # A successful session reset is still valid on the original boot. A
+    # freshly started bridge has no reset receipt, enabled core or staged
+    # bytes. Its top-level 'ok' starts false until the first writer runs.
+    restarted = "last_session_reset_job" not in status
+    if restarted:
+        exact_artifacts(status, row["old_pair"])
+        require(type(status.get("phase")) is int and status["phase"] == 0 and status.get("job") == ""
+                and status.get("core_boot_job") == "" and status.get("core_boot_enabled") is False
+                and type(status.get("core_boot_state")) is int and status["core_boot_state"] == 0
+                and status.get("hardware_trial_active") is False and status.get("native_acquired") is False
+                and status.get("core_reboot_requested") is False and "staged_release_save" not in status
+                and all(type(item.get("offset")) is int and item["offset"] == 0 and item.get("verified") is False
+                        for item in status["artifacts"]), REVIEW)
+    else:
+        require(row["phase"] == WAIT_CAPTURE and resumable_job(status, row) == job, REVIEW)
+
+    # This is the only fresh display observation on these deployed builds.
+    # Discovery never resets a session, signals a process or starts OTA.
+    require(INSPECT in services, REVIEW)
+    capture = await rpc(client, services, INSPECT, {})
+    if stock_pending(capture):
+        raise FirmwareError(DISPLAY_PENDING if capture["error"] == DISPLAY_ERROR
+                            else "monitor1_update_pm_unavailable")
+    boot = capture.get("boot_id")
+    require(capture.get("ok") is True and capture.get("read_only") is True
+            and capture.get("process_signals_exposed") is False
+            and capture.get("network_mutations_exposed") is False
+            and capture.get("bridge_sha256") == row["old_bridge"] and known_boot(boot)
+            and (boot != row["old_boot"] if restarted else boot == row["old_boot"]), REVIEW)
+    return boot
+
+
 class DeviceUpgrade:
     """One authenticated replacement and one Linux reboot. All retries are reads."""
 
@@ -371,7 +423,7 @@ class DeviceUpgrade:
                     and response.get("hardware_or_network_mutations") is False
                     and response.get("programs_and_evidence_preserved") is True)
             await consume(WAIT_DISPLAY)
-        raise FirmwareError("monitor1_update_display_unavailable")
+        raise FirmwareError(RESTART_MONITOR)
 
     async def original_bridge(self, previous, target, consume, resume=None):
         if resume is None:
@@ -383,6 +435,19 @@ class DeviceUpgrade:
                     and resume.get("target_bridge") == target.bridge["sha256"]
                     and resume.get("old_pair") == previous.pair and resume.get("target_pair") == target.pair,
                     "monitor1_update_candidate_mismatch")
+            if resume["phase"] in (WAIT_DISPLAY, WAIT_CAPTURE):
+                # On an explicit admin click, prove the current boot and both
+                # saved images afresh. Never replay the old nonce on a new
+                # boot. Record the observed boot as the lower bound for the
+                # final, separate reboot into the new native pair.
+                async with self.connect(wait_pm=True) as (client, info, _, services):
+                    require(info.project_version == previous.version and {STATE, INSPECT, AUDIT} <= set(services)
+                            and NATIVE not in services, REVIEW)
+                    verify_audit(await rpc(client, services, AUDIT, {}), previous, reserve=target)
+                    boot = await display_resume(client, services, await rpc(client, services, STATE, {}), resume)
+                    self.original_boot, self.original_full = boot, True
+                    self.original_job = resume["original_job"] if boot == resume["old_boot"] else None
+                    return boot
             async with self.connect() as (client, info, _, services):
                 require(info.project_version == previous.version and STATE in services and NATIVE not in services,
                         "monitor1_update_pending_review")
@@ -390,17 +455,13 @@ class DeviceUpgrade:
             boot = resume["old_boot"]
             self.original_boot, self.original_full, self.original_job = boot, True, job
 
-        capture_only = resume is not None and resume["phase"] == WAIT_CAPTURE
-
         async def returned(client, info, _, services):
             if info.project_version != previous.version or NATIVE in services:
                 return None
             require({STATE, INSPECT, AUDIT} <= set(services))
             status = await rpc(client, services, STATE, {})
             phase = status.get("phase")
-            if capture_only:
-                require(resumable_job(status, resume) == job)
-            elif job is not None:
+            if job is not None:
                 if type(phase) is not int or phase != 7 or status.get("core_return_mode_saved") is not True:
                     return None
                 actual = resumable_job(status, resume) if resume else returned_job(status, previous.pair)
@@ -422,14 +483,14 @@ class DeviceUpgrade:
             # bridge, saved pair and free space after waiting, before reset.
             require(await returned(*connected))
             client, _, _, services = connected
-            if job is not None and not capture_only:
+            if job is not None:
                 await self.retire(client, services, previous, target, job, consume)
             capture = await self.inspect(client, services)
             if stock_pending(capture):
                 if job is not None:
                     await consume(WAIT_CAPTURE)
                 if capture["error"] == DISPLAY_ERROR:
-                    raise FirmwareError("monitor1_update_display_unavailable")
+                    raise FirmwareError(DISPLAY_PENDING)
                 raise FirmwareError("monitor1_update_pm_unavailable")
             current_boot = capture.get("boot_id")
             require(capture.get("ok") is True and capture.get("read_only") is True
@@ -590,22 +651,28 @@ class Monitor1Installer:
                 and (not pending or self.before_transfer(row, monitor, release))
                 and not (phase == "restored" and row.get("target_version") == str(release.public_version))
                 and await self.hass.async_add_executor_job(self.candidate_present, mac, monitor, release)):
-            return False, old
+            return False, old, None
         if pending:
             if lookup is None:
-                return False, old
+                return False, old, None
             # Only an interrupted pre-transfer job needs this read. Reuse
             # HA's existing connection for the button hint. Never subscribe,
             # reset, clear the ledger or open a second connection on discovery.
             try:
                 runtime = lookup(monitor).runtime_data
-                services = services_named(runtime.services.values(), {STATE, NATIVE})
+                services = services_named(runtime.services.values(), {STATE, INSPECT, NATIVE})
                 if STATE not in services or NATIVE in services:
-                    return False, old
-                resumable_job(await rpc(runtime.client, services, STATE, {}), row)
+                    return False, old, None
+                status = await rpc(runtime.client, services, STATE, {})
+                if phase in (WAIT_DISPLAY, WAIT_CAPTURE):
+                    await display_resume(runtime.client, services, status, row)
+                else:
+                    resumable_job(status, row)
+            except FirmwareError as error:
+                return False, old, str(error)
             except Exception:
-                return False, old
-        return True, old
+                return False, old, None
+        return True, old, None
 
     def device(self, mac, monitor, esphome):
         runtime = esphome.runtime_data
@@ -627,6 +694,12 @@ class Monitor1Installer:
             row = ledger.get(mac, {})
             phase = row.get("phase")
             if phase in (None, "verified", "restored"):
+                return False
+            if phase in (WAIT_DISPLAY, WAIT_CAPTURE) and STATE in services_named(
+                    esphome.runtime_data.services.values(), {STATE}):
+                # A manual catalog refresh also calls reconcile. While the
+                # stock API is present, there is no native install receipt
+                # to poll for. Let the entity's normal read-only check run.
                 return False
             if phase == "reboot" and row.get("target_version") == monitor.version:
                 old_boot, pair, result = row.get("old_boot"), row.get("target_pair"), "verified"
