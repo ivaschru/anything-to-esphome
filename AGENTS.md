@@ -39,6 +39,14 @@
   directory to avoid stale Home Assistant service worker responses. Resolve
   the embedded USB wizard HTML and modules under that same versioned directory.
   Retain the unversioned static route for existing clients.
+- From HACS 0.3.19, keep Lite device binding separate from availability.
+  An incomplete installer record or a device-supplied profile cannot offer
+  an update by itself when ESPHome is offline. Reuse the one-minute inventory
+  and runtime.available. Preserve direct installations with complete local
+  profiles, active transfers and pending verification across disconnects.
+  Never erase history, assume a move or change versions to hide a notice.
+  Exercise both Lite profiles through the real HA entity platform and check
+  the bilingual legacy setup hint against the options menu.
 - From HACS 0.3.18, preserve the original Monitor 1 target for a
   resumable pre-transfer journal entry if the catalog advances. Load only
   that immutable profile tag's release.json with download_public. Verify

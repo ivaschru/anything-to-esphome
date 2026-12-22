@@ -454,6 +454,48 @@ class MonitorDeviceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.registry.async_get(entity.entity_id).device_id, physical.id)
         self.assertIn("Measured mode. / Режим измерения.", await entity.async_release_notes())
 
+    async def test_old_lite_record_tracks_connection_without_losing_history(self):
+        # A device may have moved to another Home Assistant. The old registry
+        # still identifies it even when none of its ESPHome sensors are live.
+        old, prior = self.legacy_lite()
+        physical = self.device(self.source)
+        entity = await self.setup_lite("lite")
+        record = entity.record
+        record.clear()
+        record.update(outcome="native_verified", build="previous")
+        entity._changed()
+
+        def state():
+            return self.hass.states.get(prior.entity_id).state
+
+        self.assertEqual(state(), "unavailable")
+        self.assertIsNone(self.devices.async_get(old.id))
+        self.source.runtime_data.available = True
+        self.reconcile_lite()
+        self.assertEqual(state(), "on")
+        self.assertEqual(entity.latest_version, "6")
+        self.assertIn("Подготовить старую установку", await entity.async_release_notes())
+        self.source.runtime_data.available = False
+        self.reconcile_lite()
+        self.assertEqual(state(), "unavailable")
+        current = self.registry.async_get(prior.entity_id)
+        self.assertEqual((current.id, current.device_id), (prior.id, physical.id))
+        self.assertEqual(record, dict(outcome="native_verified", build="previous"))
+
+    async def test_lite_434_reconnect_after_startup_preserves_pending_review(self):
+        self.device(self.source)
+        entity = await self.setup_lite("lite-434")
+        self.assertEqual(self.hass.states.get(entity.entity_id).state, "unavailable")
+        self.source.runtime_data.available = True
+        self.reconcile_lite()
+        self.assertEqual(self.hass.states.get(entity.entity_id).state, "on")
+        entity.record["update_attempt"] = {"state": "needs_review"}
+        self.source.runtime_data.available = False
+        self.reconcile_lite()
+        state = self.hass.states.get(entity.entity_id)
+        self.assertEqual(state.state, "on")
+        self.assertEqual(state.attributes["update_readiness"], "needs_review")
+
     async def test_native_lite_migrates_legacy_history_without_another_offer(self):
         old, prior = self.legacy_lite()
         physical = self.device(self.source)

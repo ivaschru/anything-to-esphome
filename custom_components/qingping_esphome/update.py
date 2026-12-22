@@ -62,6 +62,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
             if device is not None and (entity.device_entry is None or entity.device_entry.id != device.id):
                 if not bind_device(hass, entry, entity, device, lite=True):
                     continue
+            # The registry can retain a Lite after it moves to a different
+            # HA. Its MAC still identifies the correct card, but only a
+            # current connection lets us refresh a device-supplied profile.
+            runtime = getattr(source, "runtime_data", None)
+            entity.observe_connection(bool(runtime and runtime.available))
             # Standalone installer records still work before ESPHome setup.
             # Omitting DeviceInfo leaves the entity unattached, so discovery
             # can bind it later without creating an installer-owned device.
@@ -102,6 +107,7 @@ class QingpingFirmwareUpdate(UpdateEntity):
         self.manager, self.coordinator, self.mac = manager, coordinator, mac
         self._attr_unique_id = f"{DOMAIN}_{mac.lower()}_firmware"
         self._phase = "idle"
+        self._connected = False
         self._refresh()
 
     @property
@@ -115,6 +121,18 @@ class QingpingFirmwareUpdate(UpdateEntity):
         await super().async_added_to_hass()
         self.async_on_remove(self.coordinator.async_add_listener(self._changed))
         self.async_on_remove(self.manager.add_record_listener(self._changed))
+
+    @callback
+    def observe_connection(self, connected):
+        """Follow ESPHome's cached connection on the existing inventory tick."""
+        if self._connected == connected:
+            return
+        self._connected = connected
+        self._refresh()
+        # Initial discovery precedes platform registration. A disabled
+        # entity can also stay in the inventory without a live HA state.
+        if self.hass is not None and self.entity_id is not None:
+            self.async_write_ha_state()
 
     async def async_update(self):
         # homeassistant.update_entity is an explicit catalog check, not an
@@ -134,13 +152,30 @@ class QingpingFirmwareUpdate(UpdateEntity):
         self._attr_release_url = release.release_url if release else None
         self._attr_release_summary = lite_summary(release) if release else None
         self._attr_supported_features = UpdateEntityFeature.RELEASE_NOTES
-        ready = False
         try:
             private_values(record)
-            ready = bool(release and release.supports_install(self.manager.updates.integration_version)
-                         and encryption_available())
         except FirmwareError:
-            pass
+            has_profile = False
+        else:
+            has_profile = True
+
+        # Direct installs with a complete local profile can use their own
+        # authenticated connection. Imported profiles require AutoAdoption
+        # to refresh them via ESPHome. An incomplete historical record alone
+        # cannot establish that an offline Lite still belongs to this HA.
+        # Keep the actual versions and registry identity. A reboot during
+        # an upload must never hide progress or a pending read-back.
+        review = pending(record)
+        independent = has_profile and record.get("origin") != "device_profile_v1"
+        self._attr_available = self._connected or independent or self._attr_in_progress or review
+        ready = bool(self._attr_available and has_profile and release
+                     and release.supports_install(self.manager.updates.integration_version)
+                     and encryption_available())
+        if (release and not has_profile and not review and record.get("outcome") == "native_verified"
+                and record.get("schema_version", 1) < 2):
+            self._attr_release_summary = (
+                "In Anything to ESPHome settings, choose “Prepare an older installation for updates”. / "
+                "В настройках Anything to ESPHome выберите «Подготовить старую установку к обновлениям».")
         if ready:
             self._attr_supported_features |= UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
         if record.get("native_update") is True:
@@ -152,7 +187,7 @@ class QingpingFirmwareUpdate(UpdateEntity):
         self._attr_extra_state_attributes = {
             "hardware_profile": device_release_profile(record),
             "firmware_build_id": record.get("firmware_version"),
-            "update_readiness": "needs_review" if pending(record) else "ready" if ready else "profile_or_backend_required",
+            "update_readiness": "needs_review" if review else "ready" if ready else "profile_or_backend_required",
             "update_phase": self._phase,
         }
 
@@ -166,7 +201,12 @@ class QingpingFirmwareUpdate(UpdateEntity):
 
     async def async_release_notes(self):
         release = self.release
-        return f"{lite_summary(release)}\n\n[Release notes / Описание выпуска]({release.release_url})" if release else ""
+        if not release:
+            return ""
+        notes = lite_summary(release)
+        if self.release_summary != notes:
+            notes = f"{self.release_summary}\n\n{notes}"
+        return f"{notes}\n\n[Release notes / Описание выпуска]({release.release_url})"
 
     async def async_install(self, version, backup, **kwargs):
         # Keep the installer's administrator-only boundary even when a user

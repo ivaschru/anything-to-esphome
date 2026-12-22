@@ -1,3 +1,30 @@
+## 0.3.19 – Lite update availability
+
+### English
+
+- Home Assistant now stops listing a Lite firmware update when ESPHome
+  is offline and the installer needs the device to supply its profile or
+  has an incomplete record. The existing device, entity and history stay
+  in place. Allow up to a minute after reconnection for the list to refresh.
+- For older installations that need a profile, the firmware dialog now
+  points to the setup option in Anything to ESPHome. Direct updates with a
+  complete local profile and checks of interrupted updates remain available.
+- This release changes the integration only. It does not install firmware
+  or reset an interrupted Monitor 1 update.
+
+### Русский
+
+- Если Lite отключён от ESPHome, а установщику нужно получить профиль
+  с прибора или дополнить старую запись, Home Assistant убирает обновление
+  из списка. Карточка устройства, сущность и история сохраняются. После
+  подключения список обновится в течение минуты.
+- Если старой установке нужен профиль, в окне «Прошивка» теперь видно,
+  какой пункт выбрать в настройках Anything to ESPHome. По-прежнему можно
+  обновить прибор напрямую с полным локальным профилем и проверить
+  результат прерванной установки.
+- Выпуск меняет только интеграцию. Прошивка не устанавливается, прерванное
+  обновление Monitor 1 сохраняется.
+
 ## 0.3.18 – Monitor 1 display recovery and interrupted updates
 
 ### English

@@ -204,6 +204,43 @@ class FirmwareHAContracts(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(entity.supported_features & UpdateEntityFeature.INSTALL)
         self.assertEqual(entity.extra_state_attributes["update_readiness"], "profile_or_backend_required")
 
+    async def test_lite_connectivity_matches_install_path(self):
+        from homeassistant.components.update import UpdateEntityFeature
+        from custom_components.qingping_esphome.update import QingpingFirmwareUpdate
+
+        entity = QingpingFirmwareUpdate(self.manager, SimpleNamespace(data={"lite": self.release}), self.mac)
+        # Local installer profiles can connect directly even without an
+        # active HA ESPHome subscription. Imported profiles need its refresh.
+        entity.observe_connection(False)
+        self.assertTrue(entity.available)
+        self.assertTrue(entity.supported_features & UpdateEntityFeature.INSTALL)
+        self.record.update(origin="device_profile_v1", outcome="auto_adopted")
+        entity._refresh()
+        self.assertFalse(entity.available)
+        self.assertFalse(entity.supported_features & UpdateEntityFeature.INSTALL)
+        entity.observe_connection(True)
+        self.assertTrue(entity.available)
+        self.assertTrue(entity.supported_features & UpdateEntityFeature.INSTALL)
+        entity._attr_in_progress = True
+        entity.observe_connection(False)
+        self.assertTrue(entity.available)
+        entity._attr_in_progress = False
+        self.record["update_attempt"] = {"state": "needs_review"}
+        entity._refresh()
+        self.assertTrue(entity.available)
+        self.assertTrue(entity.supported_features & UpdateEntityFeature.INSTALL)
+        self.assertEqual(entity.extra_state_attributes["update_readiness"], "needs_review")
+
+    async def test_connected_legacy_profile_explains_setup_in_both_languages(self):
+        from custom_components.qingping_esphome.update import QingpingFirmwareUpdate
+        self.record.pop("personalization")
+        self.record.pop("schema_version")
+        entity = QingpingFirmwareUpdate(self.manager, SimpleNamespace(data={"lite": self.release}), self.mac)
+        entity.observe_connection(True)
+        for surface in (entity.release_summary, await entity.async_release_notes()):
+            self.assertLess(surface.index("Prepare an older installation"), surface.index("Подготовить старую установку"))
+        self.assertLessEqual(len(entity.release_summary), 255)
+
     async def test_short_versions_preserve_build_identity_and_ota_sequence(self):
         from dataclasses import replace
         from custom_components.qingping_esphome.update import QingpingFirmwareUpdate

@@ -226,13 +226,20 @@ for profile boundaries, integrity checks and recovery.
 
 ### Finding the firmware control
 
-In Anything to ESPHome 0.3.18, both Lite profiles and both Monitor 1 profiles
+In Anything to ESPHome 0.3.19, both Lite profiles and both Monitor 1 profiles
 use the existing ESPHome device for installer updates. The integration moves
 the existing update entity, preserving its ID and custom name. An offline
 Lite can be matched by its saved ESPHome entry. If the device appears later,
 allow up to one minute for the card to refresh. The update dialog includes
 English and Russian instructions. See [Monitor 1 recovery](docs/MONITOR1_RELEASES.md#continuing-after-a-display-handoff-refusal)
 if an earlier update stopped while returning to the factory display.
+
+An old Lite entry can remain in Home Assistant after the device moves.
+If the profile is incomplete or must be refreshed through ESPHome, the
+firmware entity becomes unavailable while disconnected. The update list
+refreshes within a minute of reconnection. Complete local installer profiles
+can still connect directly. Active transfers and pending verification stay
+visible even if the monitor disconnects.
 
 ### Earlier firmware: installer-owned update path
 
