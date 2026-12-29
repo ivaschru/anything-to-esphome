@@ -108,8 +108,23 @@ class RuntimePublicationTests(unittest.TestCase):
         path = self.root / "ports/monitor1/release-versions.json"
         lines = json.loads(path.read_text())
         for item in self.values:
-            self.assertTrue(any("remote restart" in feature for feature in item["features"]))
+            self.assertTrue(any("Stock display" in feature for feature in item["features"]))
             readme = publisher.release_files(item, self.package)["README.md"].decode()
+            for text in (readme, item["summary"]):
+                self.assertLess(text.index("verified Xiaomi service"), text.index("проверенная служба Xiaomi"))
+            self.assertLessEqual(len(item["summary"]), 255)
+        # Reconstruct the two generations that predate update-specific
+        # inspection. Never claim the new behavior for an older bridge.
+        for profile, version in (("monitor1-s8", 4), ("monitor1-scd40", 3)):
+            lines["profiles"][profile]["public_version"] = version
+        path.write_text(json.dumps(lines))
+        previous = self.commit()
+        package = publisher.public_source(self.root, previous)
+        for profile in lines["profiles"]:
+            item = publisher.manifest(self.root, previous, profile, package)
+            self.assertFalse(any("Stock display" in feature for feature in item["features"]))
+            self.assertTrue(any("remote restart" in feature for feature in item["features"]))
+            readme = publisher.release_files(item, package)["README.md"].decode()
             for text in (readme, item["summary"]):
                 self.assertLess(text.index("Manual remote restart"), text.index("удалённая перезагрузка"))
         for profile, version in (("monitor1-s8", 3), ("monitor1-scd40", 2)):

@@ -59,16 +59,29 @@ class Peer:
         self.reset_done = False
         self.lost_reset = False
         self.display_before_save = 0
+        self.update_inspection = False
+        self.reboot_disconnects = []
 
     def factory(self, host, port, **kw):
         assert (host, port, kw["noise_psk"]) == ("192.168.1.20", 6053, KEY)
-        return Obj(connect=AsyncMock(), disconnect=AsyncMock(), device_info=AsyncMock(return_value=Obj(
+        stock = m.SERVICES - {m.NATIVE, m.RETURN}
+        if not self.update_inspection:
+            stock.discard(m.INSPECT_UPDATE)
+        # Only the connection that sent the reboot can lose its final
+        # disconnect reply. A new read connection should close normally.
+        async def disconnect(*, force=False):
+            if self.calls and self.calls[-1][0] == m.REBOOT:
+                self.reboot_disconnects.append(force)
+                if not force:
+                    raise TimeoutError("reboot already closed the socket")
+
+        return Obj(connect=AsyncMock(), disconnect=disconnect, device_info=AsyncMock(return_value=Obj(
             name=NODE, mac_address="00:00:00:00:00:00" if self.foreign else MAC,
             project_name=PROJECT, project_version=self.current.version)),
             subscribe_states=self.subscribe,
             list_entities_services=AsyncMock(return_value=([BinarySensorInfo(key=5, object_id="pm_control_available")],
                 [Obj(name=name) for name in
-                ([m.NATIVE, m.RETURN] if self.mode == "native" else m.SERVICES - {m.NATIVE, m.RETURN})])),
+                ([m.NATIVE, m.RETURN] if self.mode == "native" else stock)])),
             execute_service=self.execute)
 
     def subscribe(self, callback):
@@ -137,11 +150,13 @@ class Peer:
                 self.mode = "bridge"
                 self.reset_done = True
                 body = {"ok": True, "previous_job": JOB, "programs_and_evidence_preserved": True}
-        elif name == m.INSPECT:
+        elif name in (m.INSPECT, m.INSPECT_UPDATE):
             body = {"ok": self.mode == "bridge", "read_only": True, "boot_id": self.boot,
                     "bridge_sha256": self.current.bridge["sha256"], "process_signals_exposed": False,
                     "network_mutations_exposed": False}
-            if self.display_reads or (self.rows and self.display_before_save):
+            if self.update_inspection and name == m.INSPECT:
+                body = {"ok": False, "read_only": True, "error": "display_handoff_refused"}
+            elif self.display_reads or (self.rows and self.display_before_save):
                 if self.rows:
                     self.display_before_save -= 1
                 else:
@@ -223,6 +238,30 @@ class Monitor1InstallTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(peer.calls.count((m.REBOOT, "2")), 1)
         self.assertEqual(peer.calls.count((m.NATIVE, "2")), 2)
         self.assertEqual(peer.saved, {"1", "2"})
+        self.assertEqual(peer.reboot_disconnects, [True])
+        self.assertIn((m.INSPECT, "1"), peer.calls)
+
+    async def test_verified_inherited_display_uses_update_checks_through_final_save(self):
+        peer = Peer()
+        peer.update_inspection = True
+        await peer.device().run(peer.old, peer.new, AsyncMock(), lambda _: None)
+        self.assertIn((m.INSPECT_UPDATE, "1"), peer.calls)
+        self.assertNotIn(m.INSPECT, [name for name, _ in peer.calls])
+        # The last check runs after both seals, before saving inactive files.
+        save = peer.calls.index((m.SAVE_SERVICE, "2"))
+        self.assertEqual(peer.calls[save - 1], (m.INSPECT_UPDATE, "2"))
+        self.assertEqual(peer.calls.count((m.REBOOT, "2")), 1)
+        self.assertEqual(peer.calls.count((m.NATIVE, "2")), 2)
+
+    async def test_update_inspection_refusal_never_downgrades_to_start(self):
+        peer = Peer()
+        peer.update_inspection = True
+        peer.display_reads = m.DISPLAY_CHECKS
+        with self.assertRaisesRegex(m.FirmwareError, m.DISPLAY_PENDING):
+            await peer.device().run(peer.old, peer.new, AsyncMock(), lambda _: None)
+        self.assertEqual(peer.calls.count((m.INSPECT_UPDATE, "1")), m.DISPLAY_CHECKS)
+        self.assertNotIn((m.INSPECT, "1"), peer.calls)
+        self.assertNotIn(("ota", "2"), peer.calls)
 
     async def test_waits_for_stock_control_and_polls_only_read_only_target_capture(self):
         peer = Peer()
@@ -465,6 +504,95 @@ class Monitor1InstallTests(unittest.IsolatedAsyncioTestCase):
             await peer.device().run(peer.old, peer.new, consume, lambda _: None)
         consume.assert_not_awaited()
         self.assertEqual(peer.calls, [])
+
+    def pending_reboot(self):
+        peer, row, installer, entry = self.interrupted()
+        peer.current, peer.mode, peer.boot = bundle("3", 7), "native", NEW_BOOT
+        row.update(phase="reboot", old_version="2", target_version="3", target_pair=peer.current.pair)
+        entry.runtime_data.services = {1: Obj(name=m.NATIVE)}
+        return peer, row, installer, entry
+
+    async def test_interrupted_verification_keeps_the_reboot_receipt_without_early_rollback(self):
+        peer, row, installer, entry = self.interrupted()
+        installer.store.async_load.return_value = {}
+        installer.hass.async_add_executor_job.side_effect = [(peer.old, peer.new)]
+        device = peer.device()
+        device.verify_native = AsyncMock(side_effect=m.FirmwareError("monitor1_update_disconnect_unverified"))
+        device.restore = AsyncMock()
+        installer.device = lambda *_: device
+        with patch.object(m, "encryption_available", return_value=True):
+            with self.assertRaisesRegex(m.FirmwareError, "disconnect_unverified"):
+                await installer.install(MAC, Obj(version="1"), Obj(public_version=2), entry, lambda _: None)
+        device.restore.assert_not_awaited()
+        self.assertEqual(installer.store.async_save.await_args.args[0][MAC]["phase"], "reboot")
+        self.assertEqual(peer.calls.count((m.REBOOT, "2")), 1)
+        self.assertNotIn(("ota", "1"), peer.calls)
+
+    async def test_lost_receipt_is_automatic_even_after_a_new_catalog_or_without_builds(self):
+        from homeassistant.components.update import UpdateEntityFeature
+        from custom_components.qingping_esphome.monitor1_update import ConnectedMonitor, Monitor1FirmwareUpdate
+
+        for profile, latest in (("monitor1-s8", 4), ("monitor1-scd40", 3), ("monitor1-s8", None)):
+            peer, row, installer, entry = self.pending_reboot()
+            monitor = ConnectedMonitor(profile, "3")
+            release = m.Monitor1Release(latest, "https://example.org/kit", "a" * 40) if latest else None
+            entry.unique_id, entry.data = MAC, {"noise_psk": KEY}
+            entry.runtime_data.available = True
+            entry.runtime_data.device_info = Obj(mac_address=MAC, project_version="3",
+                project_name="ivaschru.qingping_" + profile.replace("-", "_"))
+            installer.hass.config_entries = Obj(async_entries=lambda _: [entry])
+            installer.hass.async_add_executor_job = AsyncMock(return_value=False)
+            entity = Monitor1FirmwareUpdate(Obj(data={profile: release}), MAC, monitor, installer)
+            entity.hass, entity._listening, entity._pending_version = installer.hass, True, "2"
+            with patch.object(m.asyncio, "sleep", AsyncMock()), patch.object(entity, "async_write_ha_state"):
+                await entity._check_candidate()
+            self.assertEqual(entity.installed_version, "3")
+            self.assertIsNone(entity._pending_version)
+            self.assertFalse(entity.supported_features & UpdateEntityFeature.INSTALL)
+            self.assertEqual(peer.calls, [(m.NATIVE, "3"), (m.NATIVE, "3")])
+            installer.store.async_save.assert_awaited_once_with({MAC: {**row, "phase": "verified"}})
+
+    async def test_automatic_receipt_refuses_unproven_boot_session_or_stale_entry(self):
+        for change in ("old_boot", "wrong_hash", "warming", "stock", "stalled", "changed_job",
+                       "new_entry", "changed_record", "busy", "no_reply"):
+            peer, row, installer, entry = self.pending_reboot()
+            if change == "old_boot":
+                peer.boot = OLD_BOOT
+            if change == "wrong_hash":
+                row["target_pair"] = peer.old.pair
+            if change == "stock":
+                entry.runtime_data.services[2] = Obj(name=m.STATE)
+            if change == "busy":
+                await installer.lock.acquire()
+            if change == "changed_record":
+                installer.store.async_load.side_effect = [{MAC: row}, {MAC: {**row, "phase": "restored"}}]
+
+            async def execute(*args, **kwargs):
+                reply = await peer.execute(*args, **kwargs)
+                if change == "no_reply":
+                    raise TimeoutError
+                body = json.loads(reply.response_data)
+                if change == "warming":
+                    body["panel_ready"] = False
+                if change == "stalled":
+                    body["guardian_generations"][1] = 1
+                if change == "changed_job" and peer.gen > 1:
+                    body["nonce"] = JOB
+                reply.response_data = json.dumps(body)
+                return reply
+
+            entry.runtime_data.client.execute_service = execute
+            def lookup(_):
+                return Obj(runtime_data=entry.runtime_data) if change == "new_entry" else entry
+
+            with self.subTest(change=change), patch.object(m.asyncio, "sleep", AsyncMock()):
+                ready, version, reason, _ = await installer.status(MAC, Obj(version="3"), Obj(public_version=5),
+                                                                     lookup=lookup)
+                self.assertFalse(ready)
+                self.assertEqual(version, "3")
+                self.assertIn(reason, (m.WAIT_NATIVE, m.REVIEW))
+                installer.store.async_save.assert_not_awaited()
+                self.assertTrue(all(name == m.NATIVE for name, _ in peer.calls))
 
     async def test_reconcile_does_not_repeat_install_and_preserves_old_boot_boundary(self):
         peer = Peer()

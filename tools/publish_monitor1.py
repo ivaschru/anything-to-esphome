@@ -108,6 +108,8 @@ def manifest(root, revision, profile, package):
     # immutable kit must not imply that it can restart after a failed handoff.
     if version >= {"monitor1-s8": 4, "monitor1-scd40": 3}[profile]:
         features.append("Manual remote restart after return to the factory interface")
+    if version >= {"monitor1-s8": 5, "monitor1-scd40": 4}[profile]:
+        features.append("Stock display retained during updates with a verified inherited Xiaomi display descriptor")
     result = {
         "format": FORMAT, "profile": profile, "public_version": version,
         "package_family": "cgs1-linux-armv7-full-runtime",
@@ -138,6 +140,11 @@ def manifest(root, revision, profile, package):
             "Manual remote restart after return to the factory screen. An active transfer still blocks restart. / "
             "После возврата к заводскому экрану доступна ручная удалённая перезагрузка. "
             "Во время передачи прошивки она заблокирована."
+        )
+    if version == {"monitor1-s8": 5, "monitor1-scd40": 4}[profile]:
+        result["summary"] = (
+            "With integration 0.3.20, future updates can continue if the verified Xiaomi service retains display access. / "
+            "С интеграцией 0.3.20 следующие обновления смогут продолжиться, если проверенная служба Xiaomi сохранила доступ к экрану."
         )
     return result
 

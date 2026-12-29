@@ -35,6 +35,7 @@ NONCE = re.compile(r"[0-9a-f]{16}")
 VERSION = re.compile(r"[1-9][0-9]{0,15}")
 STATE = "full_runtime_status"
 INSPECT = "full_runtime_inspect_start"
+INSPECT_UPDATE = "full_runtime_inspect_update"
 AUDIT = "storage_audit"
 RESET = "full_runtime_new_session"
 NATIVE = "full_native_status"
@@ -57,10 +58,11 @@ BEFORE_TRANSFER = (WAIT_PM, RETIRE, WAIT_DISPLAY, WAIT_CAPTURE)
 RESTART_MONITOR = "monitor1_update_display_restart"
 DISPLAY_PENDING = "monitor1_update_display_unavailable"
 REVIEW = "monitor1_update_pending_review"
+WAIT_NATIVE = "wait_native_receipt"
 # Give transient display owners time to exit. Each request still performs
 # the bridge's complete stock and display inspection before changing state.
 DISPLAY_CHECKS = 5
-SERVICES = {*UPLOAD_SERVICES, SAVE_SERVICE, AUDIT, RESET, NATIVE, RETURN, ENABLE, REBOOT}
+SERVICES = {*UPLOAD_SERVICES, SAVE_SERVICE, AUDIT, RESET, NATIVE, RETURN, ENABLE, REBOOT, INSPECT_UPDATE}
 
 
 def require(condition, code="monitor1_update_unverified"):
@@ -171,6 +173,29 @@ def known_boot(value):
     return isinstance(value, str) and BOOT.fullmatch(value) is not None
 
 
+def check_pair_pins(pair):
+    require(isinstance(pair, dict) and set(pair) == set(KINDS)
+            and all(isinstance(pin, dict) and isinstance(pin.get("sha256"), str) and SHA.fullmatch(pin["sha256"])
+                    for pin in pair.values()))
+
+
+def native_observation(body, pair, old_boot):
+    """Apply the same post-boot evidence rules during installation and later discovery."""
+    boot, job = body.get("boot_id"), body.get("nonce")
+    require(known_boot(boot) and boot != old_boot and isinstance(job, str) and NONCE.fullmatch(job)
+            and job != "0" * 16 and body.get("native_sha256") == pair[KINDS[0]]["sha256"]
+            and body.get("guardian_sha256") == pair[KINDS[1]]["sha256"])
+    if not native_sample(body, pair, boot, job):
+        return None  # The panel or physical sensors can still be warming up.
+    return boot, job, tuple(body["guardian_generations"])
+
+
+def native_advanced(prior, current):
+    # Counters from two different sessions say nothing about liveness.
+    require(prior[:2] == current[:2])
+    return all(value > old for value, old in zip(current[2], prior[2]))
+
+
 def verify_audit(body, current, *, bridge=None, reserve=None):
     """Join the running ELF and durable pair to the exact private build."""
     def matches(row, pin):
@@ -264,6 +289,14 @@ def stock_pending(body):
             and body.get("error") in (PM_ERROR, DISPLAY_ERROR))
 
 
+async def inspect_update(client, services):
+    # New stock bridges can keep SnowApp on screen during inactive storage.
+    # Older bridges only have the strict takeover check. Never fall back
+    # after a refusal or timeout on the operation that was actually offered.
+    name = INSPECT_UPDATE if INSPECT_UPDATE in services else INSPECT
+    return await rpc(client, services, name, {})
+
+
 async def display_resume(client, services, status, row):
     """Re-admit a stopped, pre-transfer update using read-only bridge evidence.
 
@@ -300,7 +333,7 @@ async def display_resume(client, services, status, row):
     # This is the only fresh display observation on these deployed builds.
     # Discovery never resets a session, signals a process or starts OTA.
     require(INSPECT in services, REVIEW)
-    capture = await rpc(client, services, INSPECT, {})
+    capture = await inspect_update(client, services)
     if stock_pending(capture):
         raise FirmwareError(DISPLAY_PENDING if capture["error"] == DISPLAY_ERROR
                             else "monitor1_update_pm_unavailable")
@@ -326,6 +359,7 @@ class DeviceUpgrade:
         self.original_boot = None
         self.original_full = False
         self.original_job = None
+        self._reboot_client = None
 
     @asynccontextmanager
     async def connect(self, *, wait_pm=False):
@@ -342,7 +376,14 @@ class DeviceUpgrade:
             yield client, info, listed, services_named(listed, SERVICES)
         finally:
             try:
-                await asyncio.wait_for(client.disconnect(), 5)
+                # Linux may already be shutting down. Close this one socket
+                # locally after REBOOT instead of depending on a disconnect
+                # reply. Only live evidence on a different boot proves success.
+                if self._reboot_client is client:
+                    self._reboot_client = None
+                    await client.disconnect(force=True)
+                else:
+                    await asyncio.wait_for(client.disconnect(), 5)
             except Exception:
                 raise FirmwareError("monitor1_update_disconnect_unverified") from None
 
@@ -388,16 +429,17 @@ class DeviceUpgrade:
                 pass
             return boot, job
 
-    async def inspect(self, client, services):
+    async def inspect(self, client, services, *, recovery=False):
         """Only poll explicit, read-only readiness refusals on the same connection."""
         for attempt in range(DISPLAY_CHECKS):
-            body = await rpc(client, services, INSPECT, {})
+            body = (await rpc(client, services, INSPECT, {}) if recovery
+                    else await inspect_update(client, services))
             if not stock_pending(body) or attempt == DISPLAY_CHECKS - 1:
                 return body
             await self.sleep(2)
 
     async def retire(self, client, services, previous, target, job, consume):
-        """Wait for an uncontested display before releasing the returned session.
+        """Wait for the running bridge to admit retiring its returned session.
 
         Production v2 exposes inspect_start only when already idle. Its
         new_session handler first captures stock, then replaces the in-memory
@@ -521,6 +563,7 @@ class DeviceUpgrade:
         exact_artifacts(status, bundle.pair)
         require(status.get("core_boot_enabled") is True and status.get("job") == "")
         await consume("restore_reboot" if recovery else "reboot")
+        self._reboot_client = client
         try:
             await rpc(client, services, REBOOT, {"expected_boot_id": boot})
         except Exception:
@@ -548,9 +591,15 @@ class DeviceUpgrade:
             require(await new_bridge(*connected))
             client, _, listed, services = connected
             await consume("save_pair")
+            # The shared USB uploader filters its service list to the trial
+            # contract. Keep the OTA capability on this same authenticated
+            # connection for both checks, including the one after streaming.
+            async def check_stock(client, _upload_services):
+                return await self.inspect(client, services)
+
             await save_update_pair(client, listed, target.pair, target.bridge["sha256"], old_boot,
                                    secrets.token_hex(8), {kind: target.bodies[kind] for kind in KINDS},
-                                   inspect=self.inspect)
+                                   inspect=check_stock)
             verify_audit(await rpc(client, services, AUDIT, {}), target)
             await self.activate(client, services, target, old_boot, consume)
         await self.verify_native(target, old_boot)
@@ -566,19 +615,13 @@ class DeviceUpgrade:
             require(info.project_version == version)
             if NATIVE not in services:
                 return None
-            body = await rpc(client, services, NATIVE, {})
-            boot, job = body.get("boot_id"), body.get("nonce")
-            require(known_boot(boot) and boot != old_boot and isinstance(job, str) and NONCE.fullmatch(job)
-                    and job != "0" * 16 and body.get("native_sha256") == pair[KINDS[0]]["sha256"]
-                    and body.get("guardian_sha256") == pair[KINDS[1]]["sha256"])
-            if not native_sample(body, pair, boot, job):
-                return None  # Sensors may still be warming after startup.
-            generations = tuple(body["guardian_generations"])
-            if prior is None:
-                prior = (boot, job, generations)
+            current = native_observation(await rpc(client, services, NATIVE, {}), pair, old_boot)
+            if current is None:
                 return None
-            require(prior[:2] == (boot, job))
-            return True if all(value > old for value, old in zip(generations, prior[2])) else None
+            if prior is None:
+                prior = current
+                return None
+            return True if native_advanced(prior, current) else None
 
         await self.observe(healthy, duration)
 
@@ -593,7 +636,7 @@ class DeviceUpgrade:
             require(version in (previous.version, target.version) and NATIVE not in services
                     and {STATE, INSPECT, AUDIT} <= set(services))
             current = previous if version == previous.version else target
-            body = await self.inspect(client, services)
+            body = await self.inspect(client, services, recovery=True)
             boot = body.get("boot_id")
             require(body.get("ok") is True and body.get("read_only") is True and known_boot(boot)
                     and body.get("bridge_sha256") == current.bridge["sha256"])
@@ -607,7 +650,7 @@ class DeviceUpgrade:
             if info.project_version != previous.version:
                 return None
             require(NATIVE not in services and {STATE, INSPECT, AUDIT} <= set(services))
-            body = await self.inspect(client, services)
+            body = await self.inspect(client, services, recovery=True)
             if stock_pending(body):
                 return None
             require(body.get("ok") is True and body.get("read_only") is True and body.get("boot_id") == boot
@@ -665,6 +708,48 @@ class Monitor1Installer:
             self._prior_releases[tag] = previous
         return self._prior_releases[tag]
 
+    async def _confirm_reboot(self, mac, monitor, row, lookup):
+        """Recover only the host receipt, using HA's existing encrypted connection.
+
+        A version alone could also identify the stock bridge before the
+        native runtime has taken over. Do not start a second connection,
+        issue a writer or repeat a reboot while checking the two live samples.
+        """
+        old_boot, pair = row.get("old_boot"), row.get("target_pair")
+        require(known_boot(old_boot))
+        check_pair_pins(pair)
+        entry = lookup(monitor)
+        runtime = entry.runtime_data
+        client = runtime.client
+
+        async def sample():
+            services = services_named(runtime.services.values(), {STATE, NATIVE})
+            if NATIVE not in services or STATE in services:
+                return None
+            body = await rpc(client, services, NATIVE, {})
+            return native_observation(body, pair, old_boot)
+
+        def still_connected():
+            return (lookup(monitor) is entry and entry.runtime_data is runtime and runtime.client is client)
+
+        prior = await sample()
+        if prior is None:
+            return False
+        await asyncio.sleep(2)
+        if not still_connected():
+            return False
+        current = await sample()
+        if current is None or not native_advanced(prior, current) or self.lock.locked():
+            return False
+        # Installation and manual reconciliation share this lock. Take it
+        # only for the local compare-and-save, never across the network wait.
+        async with self.lock:
+            ledger = await self.store.async_load() or {}
+            if ledger.get(mac) != row or not still_connected():
+                return False
+            await self.store.async_save({**ledger, mac: {**row, "phase": "verified"}})
+            return True
+
     async def status(self, mac, monitor, release, *, lookup=None):
         ledger = await self.store.async_load() or {}
         row = ledger.get(mac, {})
@@ -672,6 +757,20 @@ class Monitor1Installer:
         pending = phase not in (None, "verified", "restored")
         old = row.get("old_version") if pending else None
         target = row.get("target_version")
+        # The catalog can advance (or be offline) before HA sees the new
+        # runtime. Pending receipt verification needs neither a newer offer
+        # nor the local build files. Keep Install locked until it succeeds.
+        if monitor and phase == "reboot" and target == monitor.version:
+            try:
+                if lookup is None or self.lock.locked() or not await self._confirm_reboot(mac, monitor, row, lookup):
+                    return False, target, WAIT_NATIVE, release
+            except FirmwareError:
+                return False, target, REVIEW, release
+            except Exception:
+                # A disconnected or still-starting API can be checked again
+                # by the next inventory tick without replaying a mutation.
+                return False, target, WAIT_NATIVE, release
+            phase, pending, old = "verified", False, None
         # Only a known pre-transfer interruption can resume. Updating the
         # catalog must neither strand that attempt nor retarget it to newer
         # bytes. A writer with an uncertain outcome still needs reconciliation.
@@ -696,7 +795,7 @@ class Monitor1Installer:
             # reset, clear the ledger or open a second connection on discovery.
             try:
                 runtime = lookup(monitor).runtime_data
-                services = services_named(runtime.services.values(), {STATE, INSPECT, NATIVE})
+                services = services_named(runtime.services.values(), {STATE, INSPECT, INSPECT_UPDATE, NATIVE})
                 if STATE not in services or NATIVE in services:
                     return False, old, None, release
                 status = await rpc(runtime.client, services, STATE, {})
@@ -746,9 +845,7 @@ class Monitor1Installer:
                 old_boot, pair, result = None, row.get("old_pair"), "restored"
             else:
                 return False
-            require(isinstance(pair, dict) and set(pair) == set(KINDS)
-                    and all(isinstance(pin, dict) and isinstance(pin.get("sha256"), str) and SHA.fullmatch(pin["sha256"])
-                            for pin in pair.values()))
+            check_pair_pins(pair)
             await self.device(mac, monitor, esphome).verify_native_pair(monitor.version, pair, old_boot, duration=15)
             await self.store.async_save({**ledger, mac: {**row, "phase": result}})
             return True
@@ -782,7 +879,12 @@ class Monitor1Installer:
             try:
                 await device.run(previous, target, consume, progress, resume=resume)
             except Exception as error:
-                if ledger.get(mac, {}).get("phase") in {"replace_bridge", "save_pair", "enable_pair", "reboot"}:
+                phase = ledger.get(mac, {}).get("phase")
+                # An interrupted observation just after REBOOT must not race
+                # a healthy boot with a rollback. Keep the existing recovery
+                # path for a full startup timeout on a proven idle bridge.
+                if phase in {"replace_bridge", "save_pair", "enable_pair"} or (
+                        phase == "reboot" and str(error) == "monitor1_update_reconnect_unverified"):
                     try:
                         await device.restore(previous, target, consume)
                     except Exception:

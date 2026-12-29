@@ -226,7 +226,7 @@ for profile boundaries, integrity checks and recovery.
 
 ### Finding the firmware control
 
-In Anything to ESPHome 0.3.19, both Lite profiles and both Monitor 1 profiles
+In Anything to ESPHome 0.3.20, both Lite profiles and both Monitor 1 profiles
 use the existing ESPHome device for installer updates. The integration moves
 the existing update entity, preserving its ID and custom name. An offline
 Lite can be matched by its saved ESPHome entry. If the device appears later,
@@ -311,7 +311,7 @@ compatible hardware profile. The repository/HACS version is separate. Exact
 UI/build identifiers and a monotonic OTA revision remain internal verification
 metadata; an old device is not relabelled or reflashed merely to change a label.
 Lite 1 has passed one physical upgrade and automatic HA adoption check.
-Monitor 1 has separate [S8 v4 and SCD40 v3 source kits](docs/MONITOR1_RELEASES.md). Manual installation from Home Assistant requires both private builds. See [the release contract](docs/FIRMWARE_VERSIONING.md) for
+Monitor 1 has separate [S8 v5 and SCD40 v4 source kits](docs/MONITOR1_RELEASES.md). Manual installation from Home Assistant requires both private builds. See [the release contract](docs/FIRMWARE_VERSIONING.md) for
 qualification, unsupported boards and current preparation limits.
 
 The product direction is full ESPHome only for Lite, Monitor 1 and Monitor 2.

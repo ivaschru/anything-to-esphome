@@ -1,3 +1,35 @@
+## 0.3.20 – Monitor 1 display and firmware version
+
+### English
+
+- If Home Assistant missed the final confirmation after a Monitor 1
+  restart, the Firmware card now checks the running version automatically.
+  It confirms the new boot, firmware files, display, sensors and both
+  guardian processes before allowing another installation. Keep the
+  monitor powered on and connected. There is no need to repeat the update.
+- With S8 5 or SCD40 4 already installed, future updates can continue
+  when the verified Xiaomi service inherits display access from the
+  factory interface. The installer leaves the service running. Unknown
+  owners still block the update. An older running version can still
+  block the first upgrade.
+- This integration update does not install firmware. The new Monitor 1
+  source kits require private builds and manual installation.
+
+### Русский
+
+- Если Home Assistant потерял подтверждение после перезагрузки Monitor 1,
+  карточка «Прошивка» автоматически сверит версию с прибором. Перед следующей
+  установкой интеграция проверит новую загрузку, файлы прошивки, экран,
+  датчики и оба служебных процесса. Оставьте монитор включённым и на связи.
+  Повторять установку не нужно.
+- На S8 5 и SCD40 4 следующие обновления смогут продолжиться, если
+  проверенная служба Xiaomi унаследовала доступ к экрану от заводской
+  программы. Установщик оставит службу работать. Неизвестная программа
+  с доступом к экрану по-прежнему остановит обновление. При переходе
+  со старой версии прежняя блокировка ещё возможна.
+- Обновление интеграции не устанавливает прошивку. Для новых версий
+  Monitor 1 нужны персональные сборки и ручная установка.
+
 ## 0.3.19 – Lite update availability
 
 ### English

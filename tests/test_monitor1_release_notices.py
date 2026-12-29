@@ -96,6 +96,7 @@ class Monitor1UpdateTests(unittest.IsolatedAsyncioTestCase):
                 ("monitor1_update_display_restart", "Restart the monitor once", "перезапустите сам монитор"),
                 ("monitor1_update_display_unavailable", "diagnostics", "диагностика"),
                 ("monitor1_update_pm_unavailable", "PM control", "контроллера частиц"),
+                ("wait_native_receipt", "Checking the display", "проверяем экран"),
             ):
                 installer.status.return_value = (False, "1", reason, release)
                 await entity._check_candidate()
@@ -330,6 +331,56 @@ class MonitorDeviceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dr.async_entries_for_config_entry(self.devices, self.owner.entry_id), [])
         self.assertEqual(update.state, "on")
 
+    async def test_inventory_after_reconnect_persists_the_new_version_without_manual_refresh(self):
+        from aioesphomeapi import DeviceInfo
+        from homeassistant.components.update import UpdateEntityFeature
+        from custom_components.qingping_esphome import monitor1_install as m
+        from custom_components.qingping_esphome.monitor1_update import ConnectedMonitor
+
+        # Use real entity scheduling, state publication and a private Store
+        # in the test HA directory. Only the two device replies are fixtures.
+        self.device(self.source)
+        entity = await self.add_update()
+        entity.installer = m.Monitor1Installer(self.hass)
+        pair = {role: {"sha256": digest * 64} for role, digest in zip(m.KINDS, "ab")}
+        row = {"phase": "reboot", "old_version": "2", "target_version": "3",
+               "old_boot": "11111111-1111-1111-1111-111111111111", "target_pair": pair}
+        await entity.installer.store.async_save({entity.mac: row})
+        runtime = self.source.runtime_data
+        runtime.device_info = DeviceInfo(mac_address=self.mac, project_name="ivaschru.qingping_monitor1_s8",
+                                         project_version="3")
+        runtime.services = {1: SimpleNamespace(name=m.STATE)}
+        runtime.client = SimpleNamespace(execute_service=AsyncMock())
+        entity.coordinator.data["monitor1-s8"] = m.Monitor1Release(5, "https://example.org/kit", "a" * 40)
+        monitor = ConnectedMonitor("monitor1-s8", "3")
+        entity.observe(monitor)
+        await self.hass.async_block_till_done()
+        self.assertEqual((await entity.installer.store.async_load())[entity.mac]["phase"], "reboot")
+        self.assertFalse(entity.supported_features & UpdateEntityFeature.INSTALL)
+        self.assertIn("проверяем экран", entity.release_summary)
+        runtime.client.execute_service.assert_not_awaited()
+
+        # The bridge and native UI advertise the same version. The next
+        # tick must re-check even though no metadata changed.
+        runtime.services = {2: SimpleNamespace(name=m.NATIVE)}
+        runtime.client.execute_service.side_effect = [
+            SimpleNamespace(success=True, response_data=json.dumps({
+                "boot_id": "22222222-2222-2222-2222-222222222222", "nonce": "c" * 16,
+                "native_sha256": "a" * 64, "guardian_sha256": "b" * 64,
+                "guardian_generations": [n, n + 10], "connected_guardians": True,
+                "panel_ready": True, "core_sensors_ready": True, "native_state": 1,
+            })) for n in (1, 2)]
+        entity.observe(monitor)
+        await self.hass.async_block_till_done()
+        state = self.hass.states.get(entity.entity_id)
+        self.assertEqual((state.attributes["installed_version"], state.attributes["latest_version"]), ("3", "5"))
+        self.assertFalse(entity.supported_features & UpdateEntityFeature.INSTALL)
+        saved = await m.Monitor1Installer(self.hass).store.async_load()
+        self.assertEqual(saved[entity.mac], {**row, "phase": "verified"})
+        entity.observe(monitor)
+        await self.hass.async_block_till_done()
+        self.assertEqual(runtime.client.execute_service.await_count, 2)
+
     async def test_scd40_stays_on_its_own_release_line_and_device(self):
         from aioesphomeapi import DeviceInfo
         self.source.runtime_data.device_info = DeviceInfo(
@@ -370,7 +421,8 @@ class MonitorDeviceTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.qingping_esphome.monitor1_update import ConnectedMonitor, Monitor1FirmwareUpdate
         from custom_components.qingping_esphome.firmware_catalog import Monitor1Release
         for profile, version in (("monitor1-s8", 3), ("monitor1-s8", 4),
-                                 ("monitor1-scd40", 2), ("monitor1-scd40", 3)):
+                                 ("monitor1-scd40", 2), ("monitor1-scd40", 3),
+                                 ("monitor1-s8", 5), ("monitor1-scd40", 4)):
             release = Monitor1Release(version, "https://example.org/kit", "a" * 40)
             monitor = ConnectedMonitor(profile, str(version - 1))
             entity = Monitor1FirmwareUpdate(SimpleNamespace(data={profile: release}), self.mac, monitor)
@@ -391,6 +443,8 @@ class MonitorDeviceTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(word in notes, (profile, version) == ("monitor1-s8", 3))
                 for word in ("manual remote restart", "перезагрузить удалённо"):
                     self.assertEqual(word in notes, (profile, version) in (("monitor1-s8", 4), ("monitor1-scd40", 3)))
+                for word in ("verified Xiaomi service", "проверенная служба Xiaomi"):
+                    self.assertEqual(word in notes, (profile, version) in (("monitor1-s8", 5), ("monitor1-scd40", 4)))
 
     async def setup_lite(self, profile, native=False):
         import logging

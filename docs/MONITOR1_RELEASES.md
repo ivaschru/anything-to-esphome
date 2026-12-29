@@ -11,6 +11,23 @@ Anything to ESPHome still handles the catalog, private builds and manual
 installation. Keep the integration installed. Moving the control does not
 install firmware or change the device's network settings.
 
+## S8 runtime 5 and SCD40 runtime 4
+
+With [S8 5](https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-s8-v5)
+or [SCD40 4](https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-scd40-v4)
+and integration 0.3.20 or later, an inherited display descriptor in the
+verified Xiaomi client can coexist with the factory interface during an
+update. The installer can save inactive files without restarting the client.
+The new boot still requires exclusive display access before the full UI
+starts. An unknown owner still blocks the update. The old bridge controls
+the first transition to this release. These builds await hardware testing.
+
+Integration 0.3.20 also checks for missed installation receipts on earlier
+firmware. Once ESPHome reconnects, the normal inventory checks the exact
+target on a new Linux boot, including live display, sensors and two advancing
+guardian counters. This works even if the catalog has moved on. It updates
+the local journal without repeating installation or restarting the monitor.
+
 ## S8 runtime 4 and SCD40 runtime 3
 
 The [S8 4](https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-s8-v4)

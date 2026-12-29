@@ -12,7 +12,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from .firmware_catalog import FirmwareError, MONITOR1_CO2_TYPES, Monitor1Release
 from .firmware_device import bind_device, esphome_device
 from .image import mac_normalize
-from .monitor1_install import DISPLAY_PENDING, RESTART_MONITOR
+from .monitor1_install import DISPLAY_PENDING, RESTART_MONITOR, WAIT_NATIVE
 
 PROJECTS = {f"ivaschru.qingping_{profile.replace('-', '_')}": profile for profile in MONITOR1_CO2_TYPES}
 
@@ -83,8 +83,8 @@ def track_monitor1_updates(hass, entry, coordinator, async_add_entities, install
         if new:
             async_add_entities(new)
 
-    # Inventory and registry binding use cached device data. A pending
-    # pre-transfer check may read status over HA's existing connection.
+    # Pending pre-transfer and post-reboot checks read live status over
+    # HA's existing connection. Neither can start an installation.
     entry.async_on_unload(async_track_time_interval(hass, reconcile, timedelta(minutes=1)))
     reconcile()
 
@@ -150,6 +150,9 @@ class Monitor1FirmwareUpdate(UpdateEntity):
             return ("Update in progress. Keep the monitor powered on.",
                     "Идёт обновление. Оставьте монитор включённым.")
         if self._pending_version:
+            if self._pending_reason == WAIT_NATIVE:
+                return ("Checking the display and sensors after restart. Keep the monitor on.",
+                        "После перезагрузки проверяем экран и датчики. Оставьте монитор включённым.")
             if self.supported_features & UpdateEntityFeature.INSTALL:
                 return ("Select Update to recheck the monitor and continue.",
                         "Нажмите «Обновить», чтобы повторно проверить монитор и продолжить установку.")
@@ -317,5 +320,12 @@ class Monitor1FirmwareUpdate(UpdateEntity):
                        "returns to the factory interface. A restart does not start an update. " + english)
             russian = ("После установки этой версии монитор можно перезагрузить удалённо, когда он "
                        "вернулся к заводскому интерфейсу. Перезагрузка не запускает обновление. " + russian)
+        if self._monitor and release.public_version == {"monitor1-s8": 5, "monitor1-scd40": 4}.get(self._monitor.profile):
+            english = ("With this firmware and integration 0.3.20 or later, future updates can continue "
+                       "if the verified Xiaomi service inherits the display. An older running version "
+                       "can still block the first upgrade. " + english)
+            russian = ("С этой прошивкой и интеграцией 0.3.20 или новее следующие обновления смогут "
+                       "продолжиться, если проверенная служба Xiaomi сохранила доступ к экрану. "
+                       "При переходе со старой версии блокировка ещё возможна. " + russian)
         return (f"**English**\n\n{english}\n\n[Monitor 1 source kit]({release.release_url})\n\n"
                 f"**Русский**\n\n{russian}\n\n[Исходники Monitor 1]({release.release_url})")

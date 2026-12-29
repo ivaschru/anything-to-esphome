@@ -47,6 +47,15 @@
   directory to avoid stale Home Assistant service worker responses. Resolve
   the embedded USB wizard HTML and modules under that same versioned directory.
   Retain the unversioned static route for existing clients.
+- From HACS 0.3.20, use full_runtime_inspect_update for Monitor 1 OTA
+  when advertised. Fall back to inspect_start only on older bridges.
+  Keep USB trials and rollback on the strict path. A reboot journal with
+  the exact target version may be reconciled during inventory through
+  HA's existing ESPHome connection. Require a changed Linux boot, exact
+  native and guardian hashes and two healthy samples with the same nonce
+  and increasing peer counters. Compare the entry and journal again
+  before saving the receipt. Discovery never writes to the monitor.
+  Test a lost reboot reply and a newer or unavailable catalog.
 - From HACS 0.3.19, keep Lite device binding separate from availability.
   An incomplete installer record or a device-supplied profile cannot offer
   an update by itself when ESPHome is offline. Reuse the one-minute inventory
