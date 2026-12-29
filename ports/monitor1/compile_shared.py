@@ -30,8 +30,10 @@ def bind_generated(src, role):
         raise ValueError("Expected one generated key and two encrypted transports")
     text = text.replace("->set_noise_psk(noise_psk);", "->set_noise_psk(cgs1_update::settings.noise_key);")
     if role == "native-program":
-        text = once(text, 'cgs1_full::early("' + "a"*64 + '",',
-                    'cgs1_full::early(cgs1_update::settings.guardian_sha,')
+        # The generated YAML comment also contains early(), but retains the
+        # YAML id() syntax. Bind only the actual compiled C++ invocation.
+        text = once(text, 'cgs1_full::early("' + "a"*64 + '", *full_native_ota,',
+                    'cgs1_full::early(cgs1_update::settings.guardian_sha, *full_native_ota,')
     elif role == "bridge-program":
         # Sizes remain compile-time limits. Only the two SHA values depend
         # on which device will use these fixed-size programs.
