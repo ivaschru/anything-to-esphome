@@ -1,0 +1,55 @@
+{
+  "build": {
+    "entry": "ports/monitor1/build_update_candidate.py",
+    "esphome": "2026.10.1",
+    "private_profile_required": true,
+    "private_stock_qt_required": true,
+    "source_ref": "703ba39b97ab675ec3016fc4c78c46c4b289439b",
+    "ziglang": "0.14.1"
+  },
+  "delivery": "source-build-private-profile",
+  "features": [
+    "Full ESPHome interface",
+    "CO2, temperature, humidity and tVOC",
+    "PM control",
+    "Persistent settings",
+    "English/Russian UI",
+    "Guarded factory return",
+    "Panel clock sync with Home Assistant on connection and every hour",
+    "Manual remote restart after return to the factory interface",
+    "Stock display retained during updates with a verified inherited Xiaomi display descriptor"
+  ],
+  "format": "qingping-monitor1-runtime-source-v1",
+  "hardware": {
+    "architecture": "armv7l",
+    "co2_type": 2,
+    "model": "CGS1",
+    "soc": "RK3128",
+    "stock_version": "4.1.8_0287"
+  },
+  "limitations": [
+    "Initial USB/HACS installation is experimental and is not enabled by this release.",
+    "HA installation requires an administrator and the exact previous and target private builds.",
+    "Personalized ARM programs and the matching vendor Qt library stay private.",
+    "Cold power cycling, absent-AP recovery and battery transitions are not hardware-qualified for this release.",
+    "Bluetooth proxy is not implemented."
+  ],
+  "package_family": "cgs1-linux-armv7-full-runtime",
+  "profile": "monitor1-s8",
+  "public_version": 5,
+  "qualification": {
+    "automatic_update_ready": false,
+    "exact_release_build_hardware_tested": false,
+    "existing_private_runtime_tested": true,
+    "initial_installation_ready": false
+  },
+  "release_url": "https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-s8-v5",
+  "source": {
+    "sha256": "291c42044bb6a9817e151778549f124d651c4f9ad6771d1429b4b4459188cadd",
+    "size": 1014015,
+    "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-s8-v5/monitor1-runtime-source.tar.gz"
+  },
+  "source_commit": "703ba39b97ab675ec3016fc4c78c46c4b289439b",
+  "source_url": "https://github.com/ivaschru/anything-to-esphome/tree/703ba39b97ab675ec3016fc4c78c46c4b289439b",
+  "summary": "With integration 0.3.20, future updates can continue if the verified Xiaomi service retains display access. / \u0421 \u0438\u043d\u0442\u0435\u0433\u0440\u0430\u0446\u0438\u0435\u0439 0.3.20 \u0441\u043b\u0435\u0434\u0443\u044e\u0449\u0438\u0435 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f \u0441\u043c\u043e\u0433\u0443\u0442 \u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0438\u0442\u044c\u0441\u044f, \u0435\u0441\u043b\u0438 \u043f\u0440\u043e\u0432\u0435\u0440\u0435\u043d\u043d\u0430\u044f \u0441\u043b\u0443\u0436\u0431\u0430 Xiaomi \u0441\u043e\u0445\u0440\u0430\u043d\u0438\u043b\u0430 \u0434\u043e\u0441\u0442\u0443\u043f \u043a \u044d\u043a\u0440\u0430\u043d\u0443."
+}
