@@ -76,7 +76,12 @@ def build(line, revision, output):
         if role != "guardian-program":
             shutil.copyfile(home / role / ".pioenvs" / profile["node_name"] / "program", target)
         programs[role] = builder.program_spec(target)
-        template.field_offset(target.read_bytes(), line, version, role)
+        body = target.read_bytes()
+        template.field_offset(body, line, version, role)
+        if any(str(path).encode() in body for path in (PORT, source, Path.home())):
+            raise ValueError("A shared program contains a build-host path")
+        if role != "guardian-program" and (b"cgs1-public" in body or b"CGS1 Public" in body):
+            raise ValueError("Generated host identity was not completely replaced")
     if any(builder.pm.digest(source / name) != expected for name, expected in source_hashes.items()):
         raise ValueError("Source snapshot changed during build")
     report = {"format": template.FORMAT, "profile": line, "version": version,

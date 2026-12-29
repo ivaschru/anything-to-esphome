@@ -41,7 +41,10 @@ env = dict(os.environ, CC=str(base / "zig-cc"), AR=str(base / "zig-ar"),
 subprocess.run([
     "perl", str(source / "Configure"), "linux-armv4", "no-shared", "no-tests",
     "no-apps", "no-docs", "no-asm", "no-dso", "no-engine",
-    f"--prefix={build / 'openssl-target'}",
+    # OpenSSL embeds its default certificate and provider paths in the ARM
+    # binaries. Use a stable target path so a shared template never exposes
+    # the build host's home or temporary directory. We only run build_libs.
+    "--prefix=/usr/local/cgs1-openssl",
 ], cwd=target, env=env, check=True)
 subprocess.run(["nice", "-n", "10", "make", "-j1", "build_libs", f"RANLIB={base / 'zig-ranlib'}"],
                cwd=target, env=env, check=True)
