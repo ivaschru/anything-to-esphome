@@ -4,6 +4,14 @@
 // public constants with a reviewed, force-included profile header; neither an
 // API request nor an environment variable can broaden the hardware admission.
 // Public builds require an explicit physical-device profile.
+#ifdef CGS1_TEMPLATE_ID
+#include "shared_profile.h"
+namespace cgs1_device_profile {
+inline constexpr const char *WLAN_MAC_LINE=cgs1_update::settings.wlan_line;
+inline constexpr const char *SDK_PREFS_FILE=cgs1_update::settings.prefs;
+inline constexpr const char *PM_HELPER_SHA=cgs1_update::settings.pm_sha;
+}  // namespace cgs1_device_profile
+#else
 #ifndef CGS1_EXPECTED_WLAN_MAC
 #error "Define CGS1_EXPECTED_WLAN_MAC in a private force-included profile"
 #endif
@@ -42,3 +50,4 @@ static_assert(valid_mac(WLAN_MAC, sizeof(WLAN_MAC) - 1), "Expected one lowercase
 static_assert(valid_node(NODE_NAME, sizeof(NODE_NAME) - 1), "Expected one safe ESPHome node name");
 static_assert(sizeof(PM_HELPER_SHA) == 65, "Expected one pinned PM helper SHA-256");
 }  // namespace cgs1_device_profile
+#endif

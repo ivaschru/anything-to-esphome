@@ -24,7 +24,7 @@ inline bool private_dir(int fd,struct stat &s) {
 }
 inline bool appliance() {
   return ::getuid()==0 && ::geteuid()==0 &&
-    cgs1_net_trial::read_small("/sys/class/net/wlan0/address",32)==std::string(CGS1_EXPECTED_WLAN_MAC)+"\n" &&
+    cgs1_net_trial::read_small("/sys/class/net/wlan0/address",32)==cgs1_device_profile::WLAN_MAC_LINE &&
     cgs1_net_trial::read_link("/proc/self/exe")=="/data/.esphome-cgs1/program";
 }
 inline void image(int dir,JsonObject out) {

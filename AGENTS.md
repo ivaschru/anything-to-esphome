@@ -1,5 +1,14 @@
 # Anything to ESPHome
 
+- Every supported hardware profile, including new models, must offer
+  firmware updates through the ordinary Home Assistant Update button.
+  Publish one shared package per hardware profile. Keep identity, settings
+  and keys local. HA or the device must fetch, verify and personalize the
+  release automatically when the user requests installation. Never require
+  a user to compile firmware, copy files or request an individual build.
+  Verify discovery, installation and confirmation for each affected profile
+  before release. A source archive by itself is not an installable update.
+
 - Monitor 1 S8 v5 and SCD40 v4 separate stock-only update checks from
   display takeover. Inspect every owner before classifying an inherited
   miio fd. Only the verified unique client can coexist with stock during
@@ -110,8 +119,10 @@
   Exercise the real HA entity platform in test_monitor1_release_notices.py,
   including late discovery, migration, and unrelated disabled entities.
   A source kit alone grants RELEASE_NOTES and starts no
-  build or connection. INSTALL requires matching owner-prepared private
-  bundles, an administrator and fresh encrypted device/Store verification.
+  build or connection. INSTALL requires the current recovery set, an
+  administrator and fresh encrypted device/Store verification. Monitor 1
+  shared releases prepare their new target locally on the explicit click.
+  Legacy source-only targets retain their original recovery semantics.
   Invalid runtime metadata must leave the Lite catalog usable.
 - The Monitor 1 bridge can save a sealed, exact compiled native/guardian
   pair while stock owns the hardware. Bind the call to the current boot,
@@ -1676,9 +1687,11 @@ separate even though the HACS wizard is shared.
   unsupported platforms, BLE hardware or Monitor2. Owner updates HA manually.
 
 - Monitor 1 runtime releases use `tools/publish_monitor1.py --profile both
-  --source-commit <exact SHA>` (dry-run; `--publish` is explicit). Immutable
-  per-profile data tags contain only a public source archive, release.json and
-  build instructions. Preserve `runtime_releases` separately from installable
+  --source-commit <exact SHA> --templates <public builds>` (dry-run;
+  `--publish` is explicit). From S8 v6 and SCD40 v5 require all three
+  keyless ARM templates from tools/build_monitor1_templates.py. The public
+  data tags also contain the source archive, release.json and instructions.
+  Preserve `runtime_releases` separately from installable
   catalog `releases`; no fictitious BIN/backend or HACS release. Source-built
   v1 is not generic ELF distribution, fresh hardware QA or initial-install
   readiness. Never publish private candidate outputs, QtCore or profiles.
