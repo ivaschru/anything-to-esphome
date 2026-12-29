@@ -513,7 +513,8 @@ class Monitor1InstallTests(unittest.IsolatedAsyncioTestCase):
         return peer, row, installer, entry
 
     async def test_interrupted_verification_keeps_the_reboot_receipt_without_early_rollback(self):
-        peer, row, installer, entry = self.interrupted()
+        _, _, installer, entry = self.interrupted()
+        peer = Peer()  # Begin a fresh installation from the running full UI.
         installer.store.async_load.return_value = {}
         installer.hass.async_add_executor_job.side_effect = [(peer.old, peer.new)]
         device = peer.device()
