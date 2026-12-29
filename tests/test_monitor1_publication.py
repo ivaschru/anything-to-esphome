@@ -32,7 +32,12 @@ class RuntimePublicationTests(unittest.TestCase):
         git(self.root, 'remote', 'add', 'origin', str(self.remote))
         port = self.root/'ports/monitor1'
         port.mkdir(parents=True)
-        (port/'release-versions.json').write_bytes((ROOT/'ports/monitor1/release-versions.json').read_bytes())
+        # These historical cases intentionally reconstruct the last immutable
+        # pair of source kits, even when later hardware versions are added.
+        lines = json.loads((ROOT/'ports/monitor1/release-versions.json').read_text())
+        for name, first in publisher.channel.catalog.MONITOR1_SHARED.items():
+            lines["profiles"][name]["public_version"] = first - 1
+        (port/'release-versions.json').write_text(json.dumps(lines))
         (port/'runtime.cpp').write_text('// Synthetic source, not a sensor program\n')
         (port/'build_update_candidate.py').write_text('# Synthetic builder fixture\n')
         (self.root/'LICENSE').write_text('Synthetic license fixture')
@@ -136,6 +141,48 @@ class RuntimePublicationTests(unittest.TestCase):
             old = publisher.manifest(self.root, previous, profile, package)
             self.assertFalse(any("remote restart" in feature for feature in old["features"]))
             self.assertNotIn("summary", old)
+
+    def test_shared_tags_require_matched_blank_programs_and_exact_pins(self):
+        from test_monitor1_install import arm
+        t = publisher.template
+        versions = self.root/'ports/monitor1/release-versions.json'
+        versions.write_bytes((ROOT/'ports/monitor1/release-versions.json').read_bytes())
+        revision = self.commit()
+        package = publisher.public_source(self.root, revision)
+        sets, values = {}, []
+        for line, row in json.loads(versions.read_bytes())["profiles"].items():
+            version = row["public_version"]
+            programs = {role: arm(1) + t.identity(line, version, role).encode().ljust(72, b"\0") + bytes(t.FIELDS.size)
+                        for role in t.ROLES}
+            for invalid in (None, {**programs, t.ROLES[0]: programs[t.ROLES[1]]},
+                            {**programs, t.ROLES[0]: programs[t.ROLES[0]][:-1] + b"x"}):
+                with self.assertRaises(ValueError):
+                    publisher.manifest(self.root, revision, line, package, invalid)
+            item = publisher.manifest(self.root, revision, line, package, programs)
+            sets[line] = programs
+            values.append(item)
+            files = publisher.release_files(item, package, programs)
+            self.assertIn("Нажмите «Обновить»", files["README.md"].decode())
+            self.assertFalse(item["build"]["private_stock_qt_required"])
+            for key in ("url", "size", "sha256"):
+                broken = copy.deepcopy(item)
+                broken["update"]["programs"][t.ROLES[0]][key] = None
+                with self.assertRaises(ValueError):
+                    publisher.channel.catalog.Monitor1Release.parse(line, broken)
+            with self.assertRaises(ValueError):
+                publisher.release_files(item, package, {**programs, t.ROLES[0]: programs[t.ROLES[0]] + b"x"})
+        result = publisher.publish(self.root, values, package, None, self.previous, revision, self.root/'intent.json', sets)
+        index = json.loads(publisher.channel.read_object(self.root, result["catalog_head"], "firmware-catalog.json"))
+        releases = publisher.channel.catalog.parse_monitor1_releases(index)
+        self.assertEqual(set(releases), set(sets))
+        for line, release in releases.items():
+            tag = publisher.channel.catalog.firmware_tag(line, release.public_version)
+            head = result["refs"]["refs/tags/" + tag]
+            self.assertEqual(len(release.templates), 3)
+            for asset, role in zip(release.templates, t.ROLES):
+                data = publisher.channel.read_object(self.root, head, role + ".template")
+                self.assertEqual(data, sets[line][role])
+                self.assertEqual(asset.sha256, publisher.channel.sha(data))
 
     def test_atomic_two_profile_publication_and_idempotent_readback(self):
         result = self.publish()

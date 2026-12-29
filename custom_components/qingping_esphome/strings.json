@@ -130,7 +130,7 @@
       "message": "The new version failed to start. The previous Monitor 1 release was restored."
     },
     "monitor1_update_private_bundle_required": {
-      "message": "Prepare the two private bundles and the matching profile in Home Assistant storage."
+      "message": "Home Assistant could not prepare this update. Check the saved installation profile and current firmware backup."
     },
     "monitor1_update_reconnect_unverified": {
       "message": "Could not confirm the expected Monitor 1 after reconnecting."

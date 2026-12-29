@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
-"""Publish immutable, source-built Monitor 1 runtime releases, without HACS.
-
-CGS1 is a Linux matched native/guardian/bridge bundle. Unlike Lite, it cannot
-use the ESP32 BIN personalizer. This publisher releases the exact build recipe
-and public sources, never a personalized ELF, vendor library or pretend OTA
-image. Old HA readers ignore runtime_releases and keep their Lite-only backend.
-"""
+"""Publish immutable CGS1 ARM programs with empty profile slots and source."""
 from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -20,6 +15,11 @@ import sys
 import tarfile
 
 import publish_firmware as channel
+
+# The same pure modules are shipped to HA. Inspect every image with the
+# recipient's parser before allowing the public catalog to reference it.
+template = importlib.import_module(channel.catalog.__package__ + ".monitor1_template")
+ota = importlib.import_module(channel.catalog.__package__ + ".native_ota")
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES = {"monitor1-s8": 2, "monitor1-scd40": 3}
@@ -79,7 +79,39 @@ def public_source(root, revision):
     return stream.getvalue()
 
 
-def manifest(root, revision, profile, package):
+def read_templates(root, revision, directory, profile):
+    """Allow only the three pinned outputs from the exact committed port."""
+    folder = directory / profile
+    report = json.loads((folder / "templates.json").read_bytes())
+    tree = channel.git(root, "rev-parse", revision + ":ports/monitor1").decode().strip()
+    if (report["format"] != template.FORMAT or report["profile"] != profile
+            or report["port_tree"] != tree or set(report["programs"]) != set(template.ROLES)):
+        raise ValueError("Template build does not match the release port")
+    programs = {}
+    for role in template.ROLES:
+        body = (folder / role).read_bytes()
+        ota.check_monitor1_image(body, report["programs"][role])
+        template.field_offset(body, profile, report["version"], role)
+        programs[role] = body
+    return programs
+
+
+def shared_assets(profile, version, programs):
+    """Never publish a local rollback bundle or a partial hardware set."""
+    if not programs or set(programs) != set(template.ROLES):
+        raise ValueError("All three blank ARM templates are required")
+    tag = channel.catalog.firmware_tag(profile, version)
+    assets = {}
+    for role in template.ROLES:
+        body = programs[role]
+        template.field_offset(body, profile, version, role)
+        pin = {"size": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+        ota.check_monitor1_image(body, pin)
+        assets[role] = {**pin, "url": f"https://raw.githubusercontent.com/{channel.catalog.REPOSITORY}/{tag}/{role}.template"}
+    return {"format": template.FORMAT, "programs": assets}
+
+
+def manifest(root, revision, profile, package, programs=None):
     if profile not in PROFILES:
         raise ValueError("Unqualified Monitor 1 profile")
     lines = json.loads(channel.read_object(root, revision, "ports/monitor1/release-versions.json"))
@@ -146,13 +178,53 @@ def manifest(root, revision, profile, package):
             "With integration 0.3.20, future updates can continue if the verified Xiaomi service retains display access. / "
             "С интеграцией 0.3.20 следующие обновления смогут продолжиться, если проверенная служба Xiaomi сохранила доступ к экрану."
         )
+    if version >= channel.catalog.MONITOR1_SHARED[profile]:
+        result["update"] = shared_assets(profile, version, programs)
+        result["delivery"] = "shared-templates-local-profile"
+        result["build"].update(entry="tools/build_monitor1_templates.py",
+                               private_profile_required=False, private_stock_qt_required=False)
+        result["features"].append("Home Assistant prepares the update locally on an administrator click")
+        result["limitations"][1] = "Requires integration 0.3.21+, saved device profile and current rollback copy."
+        result["summary"] = (
+            "Select Update in Home Assistant. Your saved settings and keys stay local. / "
+            "Нажмите «Обновить» в Home Assistant. Сохранённые настройки и ключи остаются у вас."
+        )
+        channel.catalog.Monitor1Release.parse(profile, result)
     return result
 
 
-def release_files(value, package):
+def release_files(value, package, programs=None):
     profile = value["profile"]
     version = value["public_version"]
     revision = value["source_commit"]
+    if version >= channel.catalog.MONITOR1_SHARED[profile]:
+        if shared_assets(profile, version, programs) != value.get("update"):
+            raise ValueError("Template bytes differ from the release catalog")
+        english, russian = value["summary"].split(" / ")
+        readme = f'''# {profile} – {version}
+
+## English
+
+{english}
+Use Anything to ESPHome 0.3.21 or newer on an existing installation with its
+saved profile and current backup. Home Assistant verifies all three templates
+and prepares them locally. Never run or flash the blank templates directly.
+The previous firmware still controls the first display handoff. This exact
+release awaits hardware testing.
+
+## Русский
+
+{russian}
+Нужна интеграция Anything to ESPHome 0.3.21 или новее с сохранённым профилем
+и резервной копией текущей версии. Home Assistant проверит три программы
+и подготовит их локально. Не запускайте и не прошивайте шаблоны напрямую.
+Первой передачей экрана управляет прежняя прошивка. Эту версию ещё
+не проверяли на физическом мониторе.
+
+Git `{revision}`
+'''
+        return {"monitor1-runtime-source.tar.gz": package, "release.json": encoded(value), "README.md": readme.encode(),
+                **{role + ".template": programs[role] for role in template.ROLES}}
     deployment = ("Use the existing deployment/recovery procedure for an already installed runtime.\n"
                   "Initial USB installation and automatic HA updates are separate unfinished routes.")
     if version >= 2:
@@ -232,7 +304,7 @@ def next_index(previous, values):
     return result
 
 
-def publish(root, values, package, previous_head, previous, source, intent):
+def publish(root, values, package, previous_head, previous, source, intent, templates=None):
     """Publish the selected profile tags and index as one create-only/CAS push.
 
     A partial/lost result is read back, never automatically resent. Refuse an
@@ -246,7 +318,7 @@ def publish(root, values, package, previous_head, previous, source, intent):
     for value in values:
         tag = channel.catalog.firmware_tag(value["profile"], value["public_version"])
         ref = "refs/tags/" + tag
-        files = release_files(value, package)
+        files = release_files(value, package, (templates or {}).get(value["profile"]))
         old = channel.remote_ref(root, ref)
         if old:
             channel.fetch_object(root, old)
@@ -254,7 +326,7 @@ def publish(root, values, package, previous_head, previous, source, intent):
                 raise ValueError("Immutable Monitor 1 tag differs")
             head = old
         else:
-            head = channel.commit(root, files, source, "Publish " + tag + " runtime source")
+            head = channel.commit(root, files, source, "Publish " + tag + " runtime")
         targets[ref] = head
         refs.append(f"{head}:{ref}")
     if index == previous:
@@ -280,23 +352,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=(*PROFILES, "both"), required=True)
     parser.add_argument("--source-commit", required=True)
+    parser.add_argument("--templates", type=Path, required=True)
     parser.add_argument("--publish", action="store_true")
     args = parser.parse_args()
     source = exact_source(ROOT, args.source_commit)
     # Check this recipe too: an edited local publisher must not claim to be the
     # signed-off source revision. All archived inputs come from Git objects.
     for name in ("tools/publish_monitor1.py", "tools/publish_firmware.py",
-                 "tools/build_firmware_catalog.py", "custom_components/qingping_esphome/firmware_catalog.py"):
+                 "tools/build_firmware_catalog.py", "tools/build_monitor1_templates.py",
+                 "custom_components/qingping_esphome/monitor1_template.py",
+                 "custom_components/qingping_esphome/native_ota.py", "custom_components/qingping_esphome/firmware_catalog.py"):
         if channel.read_object(ROOT, source, name) != (ROOT / name).read_bytes():
             raise ValueError("Uncommitted runtime publication recipe")
     package = public_source(ROOT, source)
     profiles = tuple(PROFILES) if args.profile == "both" else (args.profile,)
-    values = [manifest(ROOT, source, profile, package) for profile in profiles]
+    templates = {profile: read_templates(ROOT, source, args.templates, profile) for profile in profiles}
+    values = [manifest(ROOT, source, profile, package, templates[profile]) for profile in profiles]
     head, previous = channel.previous_catalog(ROOT)
     index = next_index(previous, values)
     if args.publish:
         result = publish(ROOT, values, package, head, previous, source,
-                         ROOT / ".build/monitor1-publication" / args.profile / "intent.json")
+                         ROOT / ".build/monitor1-publication" / args.profile / "intent.json", templates)
     else:
         result = {"state": "dry_run", "source_commit": source, "expected_catalog_head": head,
                   "runtime_releases": index["runtime_releases"]}

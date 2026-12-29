@@ -1,4 +1,4 @@
-"""Install an owner-prepared CGS1 bundle on an existing installation."""
+"""Prepare and install CGS1 updates using the local installation's profile."""
 from __future__ import annotations
 
 import asyncio
@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import tempfile
 import time
 
 from homeassistant.helpers.storage import Store
@@ -19,7 +20,8 @@ from homeassistant.helpers.storage import Store
 from .firmware_catalog import (
     FirmwareError, MAX_INDEX_BYTES, MONITOR1_CO2_TYPES, Monitor1Release, REPOSITORY, firmware_tag,
 )
-from .firmware_update import download_public
+from .firmware_update import download_public, fetch_asset
+from .monitor1_template import ROLES, personalize
 from .image import mac_normalize, private_ipv4
 from .monitor1_worker.preparation import PreparationError, unique_json
 from .monitor1_worker.full_ui_trial import (
@@ -141,8 +143,50 @@ def read_bundle(root, version, profile_sha, line, commit=None):
     return Bundle(version, pins, bodies, {"size": pm["bytes"], "sha256": pm["sha256"]})
 
 
-def load_plan(root, mac, monitor, release, node, key):
-    """Read local private builds only. Neither the catalog nor HA input supplies ELF bytes."""
+def prepare_target(root, line, release, public, profile, profile_sha, previous):
+    """Build the exact local rollback copy needed after this update succeeds.
+
+    The three image pins in the catalog describe blank templates. The pins on
+    the wire, in the journal and in future backups must describe the finished
+    files, including the two hashes the bridge expects at staging time.
+    """
+    for role, asset in zip(ROLES, release.templates, strict=True):
+        check_monitor1_image(public[role], {"size": asset.size, "sha256": asset.sha256})
+    try:
+        bodies = personalize(public, line, release.public_version, profile, previous.pm["sha256"])
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise FirmwareError("monitor1_update_candidate_mismatch") from None
+    pins = {role: {"size": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+            for role, body in bodies.items()}
+    report = {"complete_build": True, "stage": "built_not_installed", "installed": False,
+              "hardware_contacted": False, "source_commit": release.source_commit,
+              "profile_sha256": profile_sha, "artifacts": pins,
+              "runtime_release": {"profile": line, "public_version": release.public_version},
+              "pm_helper": {"sha256": previous.pm["sha256"], "bytes": previous.pm["size"]}}
+    destination = root / str(release.public_version)
+    if not destination.exists():
+        # Stage beside the final version so the directory rename is atomic.
+        # Even an interrupted write must never expose a partial rollback set.
+        with tempfile.TemporaryDirectory(dir=root) as scratch:
+            staging = Path(scratch)
+            for name, data in {**bodies, "result.json": json.dumps(report).encode()}.items():
+                with os.fdopen(os.open(staging / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            staging.rename(destination)
+            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+    # An interrupted prior click may have created this directory already.
+    # Never replace it or trust it solely on the basis of a version number.
+    return pins
+
+
+def load_plan(root, mac, monitor, release, node, key, public=None):
+    """All private reads, personalization and backup IO run off the HA loop."""
     old, new = monitor.version, str(release.public_version)
     require(VERSION.fullmatch(old) and VERSION.fullmatch(new) and int(new) > int(old))
     try:
@@ -156,7 +200,11 @@ def load_plan(root, mac, monitor, release, node, key):
                 "monitor1_update_candidate_mismatch")
         profile_sha = hashlib.sha256(profile_raw).hexdigest()
         previous = read_bundle(root, old, profile_sha, monitor.profile)
+        expected = None
+        if getattr(release, "templates", ()):
+            expected = prepare_target(root, monitor.profile, release, public, profile, profile_sha, previous)
         target = read_bundle(root, new, profile_sha, monitor.profile, release.source_commit)
+        require(expected is None or target.pins == expected, "monitor1_update_candidate_mismatch")
         # This route replaces the runtime only. A new stock PM extension would
         # require a separate vendor-side transaction, so refuse it up front.
         require(previous.pm == target.pm, "monitor1_update_pm_helper_changed")
@@ -682,8 +730,11 @@ class Monitor1Installer:
         # This is a bounded availability hint. Every byte is rehashed before
         # install. No routine inventory reads credentials or contacts a device.
         path = self.root / mac.lower()
+        # Shared releases materialize the target only after an admin click.
+        # Legacy in-flight installations still need their exact local target.
+        versions = (monitor.version,) if release.templates else (monitor.version, str(release.public_version))
         return (path / "profile.json").is_file() and all(
-            (path / version / name).is_file() for version in (monitor.version, str(release.public_version))
+            (path / version / name).is_file() for version in versions
             for name in (*FILES, "result.json"))
 
     @staticmethod
@@ -864,8 +915,14 @@ class Monitor1Installer:
                     (prior.get("phase") == "restored" and prior.get("target_version") != str(release.public_version)),
                     "monitor1_update_pending_review")
             device = self.device(mac, monitor, esphome)
+            # These URLs are bound to the public hardware tag. No profile
+            # bytes, addresses or keys are sent to the package host.
+            public = {}
+            if getattr(release, "templates", ()):
+                for role, asset in zip(ROLES, release.templates, strict=True):
+                    public[role] = await fetch_asset(self.hass, asset)
             previous, target = await self.hass.async_add_executor_job(
-                load_plan, self.root, mac, monitor, release, device.node, device.key)
+                load_plan, self.root, mac, monitor, release, device.node, device.key, public)
 
             async def consume(phase):
                 # Persist the exact phase before each irreversible request.

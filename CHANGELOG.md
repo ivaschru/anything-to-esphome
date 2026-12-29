@@ -1,3 +1,29 @@
+## 0.3.21 – Monitor 1 updates in Home Assistant
+
+### English
+
+- For Monitor 1 S8 6 and SCD40 5, open the ESPHome device in Home Assistant
+  and select **Update**. Home Assistant downloads the shared package for
+  your hardware, checks all three programs and applies your settings locally.
+  Your keys stay private. No manual compilation or file copying is needed.
+- Keep the saved installation profile and current firmware backup in Home
+  Assistant. The update uses them for verification and recovery. An older
+  running version can still block the first display handoff. These releases
+  have been tested in software and await testing on physical monitors.
+- Updating the integration leaves the running firmware unchanged.
+
+### Русский
+
+- Для Monitor 1 S8 6 и SCD40 5 откройте устройство ESPHome в Home Assistant
+  и нажмите «Обновить». Home Assistant скачает общий пакет для вашей модели,
+  проверит три программы и применит настройки локально. Ключи останутся у вас.
+  Собирать прошивку или копировать файлы вручную не нужно.
+- Сохраните в Home Assistant профиль установки и резервную копию текущей
+  прошивки. Они нужны для проверки и восстановления. При первом переходе
+  старая версия ещё может заблокировать передачу экрана. Проверки на
+  программной модели пройдены. Испытания на физических мониторах впереди.
+- Обновление интеграции само по себе не запускает установку прошивки.
+
 ## 0.3.20 – Monitor 1 display and firmware version
 
 ### English

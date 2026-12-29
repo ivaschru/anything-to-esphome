@@ -181,8 +181,9 @@ class Peer:
         elif name == "full_runtime_chunk":
             kind = data["kind"]
             actual = bytes.fromhex(data["hex_data"])
-            assert actual == self.current.bodies[kind]
-            self.rows[kind] = (data["job"], len(actual), False)
+            offset = self.rows[kind][1]
+            assert offset == data["offset"] and actual == self.current.bodies[kind][offset:offset+1024]
+            self.rows[kind] = (data["job"], offset + len(actual), False)
             body = self.status()
         elif name == "full_runtime_seal":
             job, offset, _ = self.rows[data["kind"]]
@@ -225,6 +226,92 @@ class Peer:
 
 @unittest.skipUnless(HA, "Real HA SDK")
 class Monitor1InstallTests(unittest.IsolatedAsyncioTestCase):
+    async def test_shared_update_from_current_copy_only(self):
+        """The actual HA button takes both hardware lines through receipt verification."""
+        from homeassistant.components.update import UpdateEntityFeature
+        from homeassistant.core import Context
+        from custom_components.qingping_esphome import monitor1_template as t
+        from custom_components.qingping_esphome.firmware_catalog import Asset, MONITOR1_SHARED
+        from custom_components.qingping_esphome.monitor1_update import ConnectedMonitor, Monitor1FirmwareUpdate
+        for line, version in MONITOR1_SHARED.items():
+            project = "ivaschru.qingping_" + line.replace("-", "_")
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as scratch, patch(__name__ + ".PROJECT", project):
+                peer, _, installer, _ = self.interrupted()
+                peer.mode, peer.enabled, peer.capture_error = "native", True, ""
+                peer.old = peer.current = bundle("3", 1)
+                peer.saved = {"3"}
+                installer.store.async_load.return_value = {}
+                installer.hass.async_add_executor_job = asyncio.to_thread
+                installer.root = Path(scratch).resolve()
+                path = installer.root / MAC.lower()
+                (path / "3").mkdir(parents=True)
+                for directory in (path, path / "3"):
+                    directory.chmod(0o700)
+                profile = dict(model="CGS1", stock_version="4.1.8_0287", co2_type=t.PROFILES[line],
+                               wlan_mac="00:11:22:33:44:55", api_mac="02:11:22:33:44:55", node_name=NODE,
+                               friendly_name="Спальня", api_encryption_key=KEY)
+                raw = json.dumps(profile).encode()
+                report = dict(complete_build=True, stage="built_not_installed", hardware_contacted=False,
+                              installed=False, profile_sha256=hashlib.sha256(raw).hexdigest(), artifacts=peer.old.pins,
+                              runtime_release=dict(profile=line, public_version=3),
+                              pm_helper=dict(sha256=peer.old.pm["sha256"], bytes=peer.old.pm["size"]))
+                for file, body in {path/"profile.json": raw, path/"3/result.json": json.dumps(report).encode(),
+                                   **{path/"3"/k: b for k, b in peer.old.bodies.items()}}.items():
+                    file.write_bytes(body)
+                    file.chmod(0o600)
+                # A locally supplied integration test can exercise the exact
+                # published images with the same synthetic device and key.
+                public = self.shared_images(t, line, version)
+                assets = tuple(Asset(role, len(public[role]), hashlib.sha256(public[role]).hexdigest())
+                               for role in t.ROLES)
+                release = m.Monitor1Release(version, "https://example.org/update", "a"*40, assets)
+                monitor = ConnectedMonitor(line, "3")
+                entity = Monitor1FirmwareUpdate(Obj(data={line: release}), MAC, monitor, installer)
+                entity.hass = Obj(auth=Obj(async_get_user=AsyncMock(return_value=Obj(is_admin=True))))
+                entity._context, entity._listening = Context(user_id="a"*32), True
+                # The receiving peer must see the finished digests at every
+                # stage, including the two native samples on a new boot.
+                bodies = t.personalize(public, line, version, profile, peer.old.pm["sha256"])
+                pins = {k: dict(size=len(v), sha256=hashlib.sha256(v).hexdigest()) for k, v in bodies.items()}
+                peer.new = m.Bundle(str(version), pins, bodies, peer.old.pm)
+                with patch.object(m, "encryption_available", return_value=True), \
+                        patch.object(entity, "_esphome_entry", return_value=Obj()), \
+                        patch.object(entity, "async_write_ha_state"), patch.object(entity, "_schedule_check"), \
+                        patch.object(m, "fetch_asset", AsyncMock(side_effect=lambda _, a: public[a.url])) as fetch:
+                    # A missing rollback copy must not create an
+                    # un-installable badge in the HA updates list.
+                    backup = path / "3/result.json"
+                    backup.rename(path / "saved")
+                    await entity._check_candidate()
+                    self.assertFalse(entity.available)
+                    (path / "saved").rename(backup)
+                    await entity._check_candidate()
+                    self.assertTrue(entity.available)
+                    self.assertTrue(entity.supported_features & UpdateEntityFeature.INSTALL)
+                    self.assertIn("Нажмите «Обновить»", await entity.async_release_notes())
+                    fetch.assert_not_awaited()
+                    self.assertFalse((path / str(version)).exists())
+                    self.assertEqual(peer.calls, [])
+                    bad = {**public, t.ROLES[-1]: public[t.ROLES[-1]] + b"x"}
+                    with self.assertRaisesRegex(m.FirmwareError, "candidate_mismatch"):
+                        m.load_plan(installer.root, MAC, monitor, release, NODE, KEY, bad)
+                    self.assertFalse((path / str(version)).exists())
+                    installer.store.async_save.assert_not_awaited()
+                    await entity.async_install(None, False)
+                    self.assertEqual(fetch.await_count, 3)
+                    self.assertEqual(entity.installed_version, str(version))
+                    self.assertIn("актуальная", entity.release_summary)
+                    self.assertEqual(peer.calls.count(("ota", str(version))), 1)
+                    self.assertEqual(peer.calls.count((m.NATIVE, str(version))), 2)
+                    self.assertEqual(installer.store.async_save.await_args.args[0][MAC]["phase"], "verified")
+                    self.assertEqual(m.load_plan(installer.root, MAC, monitor, release, NODE, KEY, public),
+                                     (peer.old, peer.new))
+
+    @staticmethod
+    def shared_images(t, line, version):
+        return {role: arm(1) + t.identity(line, version, role).encode().ljust(72, b"\0") + bytes(t.FIELDS.size)
+                for role in t.ROLES}
+
     async def test_upgrade_consumes_mutations_once_and_checks_two_new_boot_samples(self):
         peer = Peer()
         peer.lost_save = peer.lost_ota = True

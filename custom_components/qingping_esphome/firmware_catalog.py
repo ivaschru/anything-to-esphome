@@ -195,20 +195,26 @@ def parse_catalog(data):
     return {profile: Release.parse(profile, item) for profile, item in {**data["releases"], **extra}.items()}
 
 
+# Keep this parser independent of HA so the publisher can validate the
+# exact same catalog before moving the public branch.
+MONITOR1_SHARED = {"monitor1-s8": 6, "monitor1-scd40": 5}
+MONITOR1_ROLES = ("guardian-program", "native-program", "bridge-program")
+
+
 @dataclass(frozen=True)
 class Monitor1Release:
     public_version: int
     release_url: str
     source_commit: str
+    templates: tuple[Asset, ...] = ()
 
     @classmethod
     def parse(cls, profile, data):
-        # Runtime kits are source packages. A catalog cannot turn one into
-        # an installable ESP32 image or confer permission to update a bundle.
+        # Legacy journals may still refer to a source-only tag. Both formats
+        # retain the immutable source archive and hardware identity.
         if (not isinstance(data, dict) or data.get("profile") != profile
                 or data.get("format") != "qingping-monitor1-runtime-source-v1"
                 or data.get("package_family") != "cgs1-linux-armv7-full-runtime"
-                or data.get("delivery") != "source-build-private-profile"
                 or data.get("hardware") != {"model": "CGS1", "soc": "RK3128", "architecture": "armv7l",
                                             "stock_version": "4.1.8_0287", "co2_type": MONITOR1_CO2_TYPES[profile]}):
             raise FirmwareError("invalid_catalog")
@@ -225,7 +231,23 @@ class Monitor1Release:
                              maximum=32 * 1024 * 1024, profile=profile)
         if source.url != f"https://raw.githubusercontent.com/{repo}/{tag}/monitor1-runtime-source.tar.gz":
             raise FirmwareError("invalid_asset_url")
-        return cls(version, data["release_url"], commit)
+        if data.get("delivery") == "source-build-private-profile" and "update" not in data:
+            return cls(version, data["release_url"], commit)
+        update = data.get("update")
+        if (data.get("delivery") != "shared-templates-local-profile"
+                or version < MONITOR1_SHARED[profile] or repo != REPOSITORY
+                or not isinstance(update, dict) or update.get("format") != "cgs1-local-profile-v1"
+                or not isinstance(update.get("programs"), dict)
+                or set(update["programs"]) != set(MONITOR1_ROLES)):
+            raise FirmwareError("invalid_catalog")
+        assets = []
+        for role in MONITOR1_ROLES:
+            filename = role + ".template"
+            asset = Asset.parse(update["programs"][role], filename=filename, maximum=16*1024**2, profile=profile)
+            if asset.url != f"https://raw.githubusercontent.com/{repo}/{tag}/{filename}":
+                raise FirmwareError("invalid_asset_url")
+            assets.append(asset)
+        return cls(version, data["release_url"], commit, tuple(assets))
 
 
 def parse_monitor1_releases(data):

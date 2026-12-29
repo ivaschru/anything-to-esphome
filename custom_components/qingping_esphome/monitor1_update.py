@@ -1,4 +1,4 @@
-"""Monitor 1 release notices and installation of prepared private bundles."""
+"""Monitor 1 release discovery and administrator-requested updates."""
 from dataclasses import dataclass
 from datetime import timedelta
 import asyncio
@@ -138,6 +138,14 @@ class Monitor1FirmwareUpdate(UpdateEntity):
         self._attr_latest_version = str(release.public_version) if release else None
         self._attr_release_url = release.release_url if release else None
         prepared = self._prepared == (self._monitor, release) and release is not None
+        # HA lists an available entity with a newer version but no INSTALL
+        # feature as an update it cannot install. Only offer a fresh shared
+        # update once the local prerequisites are present. Keep interrupted
+        # transfers and receipt checks visible for their recovery messages.
+        if (release and release.templates and self._monitor and not prepared
+                and not self._pending_version and not self._active_version
+                and release.public_version > int(self._monitor.version)):
+            self._attr_available = False
         self._attr_supported_features = UpdateEntityFeature.RELEASE_NOTES
         if prepared:
             self._attr_supported_features |= UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
@@ -167,6 +175,14 @@ class Monitor1FirmwareUpdate(UpdateEntity):
                         "Ожидание готовности контроллера частиц. Оставьте монитор включённым.")
             return ("Check the previous installation before continuing.",
                     "Перед продолжением проверьте результат предыдущей установки.")
+        if self.release and self.release.templates:
+            if self._monitor and int(self._monitor.version) >= self.release.public_version:
+                return ("The installed firmware is current.", "Установлена актуальная прошивка.")
+            if self.supported_features & UpdateEntityFeature.INSTALL:
+                return ("Select Update. Home Assistant will prepare the firmware locally. Keep the monitor on.",
+                        "Нажмите «Обновить». Home Assistant подготовит прошивку локально. Оставьте монитор включённым.")
+            return ("Checking availability. The saved profile and current firmware backup are required.",
+                    "Проверяем готовность. Нужны сохранённый профиль и резервная копия текущей прошивки.")
         if self.supported_features & UpdateEntityFeature.INSTALL:
             return ("Firmware is ready. Select Update and keep the monitor powered on.",
                     "Прошивка готова. Нажмите «Обновить» и оставьте монитор включённым.")
@@ -306,6 +322,12 @@ class Monitor1FirmwareUpdate(UpdateEntity):
         if release is None:
             return ""
         english, russian = self._instructions()
+        if release.templates:
+            return (f"**English**\n\n{english}\n\nHome Assistant verifies the shared package and applies your "
+                    "existing settings locally. An older running version can still block the first display handoff. "
+                    f"[Release]({release.release_url})\n\n**Русский**\n\n{russian}\n\nHome Assistant проверит "
+                    "общий пакет и применит ваши настройки локально. При первом переходе со старой версии "
+                    f"экран ещё может остаться заблокированным. [Выпуск]({release.release_url})")
         # Version numbers are independent across the S8 and SCD40 lines.
         # Clock sync first shipped in S8 v3 and remains present in v4.
         if self._monitor and self._monitor.profile == "monitor1-s8" and release.public_version == 3:

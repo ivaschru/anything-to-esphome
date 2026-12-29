@@ -1,6 +1,6 @@
 # Firmware version lines and installation families
 
-Status: current source contract, 2026-11-10. This contract does not itself publish a
+Status: current source contract, 2026-12-29. This contract does not itself publish a
 firmware asset, relabel an installed device or enable an unfinished backend.
 Lite version 2 passed separate USB upgrade/sensor/settings checks on three direct-I2C units; Monitor 1 version 1 is distributed as two immutable source-built runtime kits; it is not a generic ELF or an automatic HA update. `public_version` is the short
 product number; the legacy `version` wire field remains the exact UI/build
@@ -26,8 +26,8 @@ A friendly name is not hardware identity.
 |---|---|---|---|
 | Lite, direct-I2C / original stock 4.5.8 | ESP32 application replacement | 1 | One battery APP upgrade, live sensors, retained settings/keys and automatic HA adoption verified; a physical two-server move is not claimed |
 | Lite, direct-I²C / original stock 4.3.4 | ESP32 application replacement, `lite-434` | 1 | Separate polling-only image; PM OFF does not stop the fan. Native updates without HACS since firmware4. Experimental factory BLE/MQTT route selects only its own template |
-| Monitor 1 / S8 | Full ESPHome runtime bundle | 1 (source-built runtime) | Runtime/source builds tested; experimental common USB wizard available with a private build; automatic updater remains unfinished |
-| Monitor 1 / SCD40 | Full ESPHome runtime bundle | 1 (source-built runtime) | Separate CO2 backend; same source/runtime qualification boundary |
+| Monitor 1 / S8 | Full ESPHome runtime bundle | 6 | Shared package via Anything to ESPHome 0.3.21+. Physical validation pending |
+| Monitor 1 / SCD40 | Full ESPHome runtime bundle | 5 | Separate CO2 backend and shared package via Anything to ESPHome 0.3.21+. Physical validation pending |
 | Lite, external MCU / original stock 4.2.1 | Not yet qualified | None | In development; no installation image |
 | Monitor 2 | Linux-host research, separate backend | None | Primary research establishes a possible Linux/Qt path; no qualified full ESPHome port |
 | Sonoff S60TPF / stock1.2.0 / SN-ESP32C3-S60-01 | ESP32-C3 application | 1 | Experimental eWeLink/LAN conversion, private backup and encrypted API; independent native update channel |
@@ -62,10 +62,12 @@ Monitor 2 remains unavailable until the full port is actually qualified.
   manifests, immutable URLs and hashes. Recompiling unchanged firmware can
   embed another timestamp and must not create an artificial device update.
 
-Compatible Lite and Sonoff apps check their own native channels automatically;
-installation remains an explicit standard ESPHome action. Monitor 1, MCU and
-Monitor 2 do not acquire update entries from this document. Monitor 1 source
-kits need a private matched build, rather than a generic public ELF.
+For each supported hardware profile, publish a shared package and test
+the standard Home Assistant **Update** action. Installation starts only
+on request. The device or Home Assistant applies the saved settings
+and keys locally. A user must never have to compile an update, request
+a separate build or copy files. Existing Lite and Sonoff apps check
+their native channels. Monitor 1 uses the integration's ARM installer.
 
 ## Factory preservation on Lite
 
@@ -134,9 +136,8 @@ product contract:
 - The update MUST preserve the device's current identity, keys, Wi-Fi/AP,
   display-feed configuration and saved settings.
 
-This requirement does not declare an unfinished family supported. Monitor 1,
-external-MCU Lite and Monitor 2 need separate implementation and qualification
-before an update backend can be offered.
+Monitor 1 uses its separate ARM path. External-MCU Lite and Monitor 2
+need independent implementation and qualification.
 See [the device-owned updater](NATIVE_FIRMWARE_UPDATES.md).
 
 ## Sonoff native channel

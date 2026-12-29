@@ -7,9 +7,26 @@ With Anything to ESPHome 0.3.14 or later, open the Monitor 1 device under
 device for the **Firmware** update entity. Allow up to one minute after
 the monitor reconnects. Existing entity IDs and custom names are preserved.
 
-Anything to ESPHome still handles the catalog, private builds and manual
-installation. Keep the integration installed. Moving the control does not
-install firmware or change the device's network settings.
+## S8 runtime 6 and SCD40 runtime 5
+
+Update Anything to ESPHome to 0.3.21 or later in HACS. Open the ESPHome
+device and select **Update**. Leave the monitor powered on. For an existing
+installation with the saved profile and current backup, Home Assistant
+downloads the matching shared package and prepares it locally. No compilation,
+vendor libraries or manual file transfers are needed. The initial USB setup
+is still experimental. An older running version can still block the first
+display handoff. These releases await physical validation.
+
+The catalog is checked every six hours. Checking never starts an update.
+During installation the integration verifies the version, profile and
+digest of each ARM program, fills the empty identity fields locally,
+then derives the guardian and native hashes required by the bridge.
+Only the two ESPHome programs receive the API key. The installed PM helper
+stays in place. Home Assistant saves the finished programs privately before
+the first device change so the next update has a rollback copy. If the
+original installation data is lost, restore the Home Assistant backup.
+
+## Earlier releases
 
 ## S8 runtime 5 and SCD40 runtime 4
 
@@ -54,27 +71,11 @@ A new installation uses the current release for its own hardware profile.
 ## Hardware profiles
 
 Monitor 1 has separate `monitor1-s8` (CO2 type 2) and `monitor1-scd40` (type 3)
-lines for RK3128 / ARMv7 / factory `4.1.8_0287`. Each immutable data tag holds
-`monitor1-runtime-source.tar.gz`, `release.json` and build instructions.
-
-**Delivery is source-built, not a ready generic ELF download.** Existing private
-full-runtime deployments passed sensors, UI, persistent settings, guarded return
-and software reboot. Public source compiles passed separately. Exact newly built
-release programs are not claimed hardware-tested. No credentials, personalized
-programs, vendor QtCore or factory scripts are distributed.
-
-Use the `source_commit` in release.json to clone/check out the public repository.
-Follow that commit's `ports/monitor1/BUILD_CANDIDATE.md`, using a private profile
-and the matching private factory QtCore. It compiles a matched native/guardian/
-bridge and derives actual dependency hashes, rather than copying old pins. The
-source tar is an inspection copy; the builder needs the exact Git commit.
-
-The Home Assistant update entity checks the S8 or SCD40 source line every
-six hours. A source kit alone offers release notes. For an existing supported
-installation, an administrator can prepare the exact previous and target
-private builds in HA storage and then use the entity's Install action. The
-target report must identify the source commit and release line. Both builds
-use the same private profile and existing stock PM helper.
+lines for RK3128 / ARMv7 / factory `4.1.8_0287`. Every tag contains
+`monitor1-runtime-source.tar.gz`, `release.json` and instructions. Starting
+with S8 6 and SCD40 5 the tag also contains three blank ARM templates.
+Never execute these directly. Only existing interrupted installations on
+older source kits still require their exact original target files.
 
 The experimental install replaces the complete bridge/native/guardian bundle
 over the authenticated device connection. It verifies the new Linux boot and
@@ -144,26 +145,29 @@ different target release requires separate diagnosis.
 
 ## Publication
 
-From a clean archive of a reviewed committed source:
+Use the **Monitor 1 runtime publication** workflow or the isolated patched
+SDK from the port with its pinned ARM OpenSSL build. From a clean checkout
+of the reviewed commit, run the following commands in a temporary build area.
 
 ```sh
-python tools/publish_monitor1.py --profile both --source-commit <full-source-SHA>
-# Review the exact source/profile/package hashes before the authorized write:
-python tools/publish_monitor1.py --profile both --source-commit <full-source-SHA> --publish
+revision=$(git rev-parse HEAD)
+output=$(mktemp -d)
+for profile in monitor1-s8 monitor1-scd40; do
+  ports/monitor1/.venv/bin/python tools/build_monitor1_templates.py --profile "$profile" --source-commit "$revision" --output "$output/$profile"
+done
+python tools/publish_monitor1.py --profile both --source-commit "$revision" --templates "$output"
+# After checking the dry run and obtaining publication approval
+python tools/publish_monitor1.py --profile both --source-commit "$revision" --templates "$output" --publish
 ```
 
-`--profile monitor1-s8` or `monitor1-scd40` publishes one line. Default is a dry
-run. Publishing both creates immutable tags `firmware-monitor1-s8-v4` and
-`firmware-monitor1-scd40-v3` plus a catalog CAS in one atomic Git push. Existing
-identical publication reconciles; published versions cannot change. A later
-source change needs the next public number in `ports/monitor1/release-versions.json`.
-Never retry a lost push blindly: read refs and original intent first.
+Select one profile to release a single hardware line. Both profiles share one
+atomic catalog push when released together. A published version is immutable.
+Increase its counter in `ports/monitor1/release-versions.json` for any new
+bytes. After an uncertain push check the original intent and remote refs
+before taking further action. Clean up temporary builds after verification.
 
-The live `firmware-catalog` branch records these as `runtime_releases`, with
-`delivery=source-build-private-profile` and automatic/initial install readiness
-false. The installable `releases` map is preserved, so current HA integrations
-continue reading Lite 2 and do not offer Linux programs to the ESP32 updater.
-No HACS ZIP/version or GitHub Release is created.
+The catalog uses `runtime_releases` with `delivery=shared-templates-local-profile`.
+The Lite map stays independent. HACS releases are published separately.
 
 ## External-MCU Lite is a different port
 

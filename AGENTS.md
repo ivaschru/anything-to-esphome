@@ -1458,8 +1458,14 @@ separate even though the HACS wizard is shared.
   `firmware_update.py` and `native_ota.py`. Keep one standard UpdateEntity per
   verified installer record, exact MAC association, administrator-only install
   and six-hour public catalog checks. Never auto-install during discovery.
-  Only the qualified direct-I2C Lite has an executable update backend; public
-  metadata cannot enable MCU/CGS1/Monitor2 or adopt a private firmware version.
+  Only qualified direct-I2C Lite uses this ESP32 installer backend. Keep
+  Monitor 1 on its independent ARM path in monitor1_install.py. Shared
+  programs have one empty record matching shared_profile.h. Verify the
+  public pins, bind saved identity locally and derive the finished pins in
+  guardian, native and bridge order. Keep the rollback copy private and
+  durable before touching hardware. Run test_monitor1_template.py and the
+  shared HA button test in test_monitor1_install.py for both profiles.
+  Public metadata cannot enable MCU/Monitor2 or adopt a private version.
   Preserve original keys and Wi-Fi/AP slots in the private atomic Store, never
   ConfigEntry options/state/logs. Old v1 records require the explicit HA profile
   form; its old random AP password is unrecoverable, so replacement needs the
