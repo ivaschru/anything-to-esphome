@@ -85,13 +85,10 @@ template<class Policy> class BasicDisplayMaintenance {
   static std::string handoff_inventory(const StockInspection& stock, std::vector<DisplayOwner>& owners) {
     return settle_display_handoff([&]() -> std::string {
       if (!display_owners(owners)) return "display_inventory_incomplete";
-      for (const auto& owner : owners) {
-        if (owner.process.pid == stock.processes[0].pid && owner.process.start == stock.processes[0].start) continue;
-        if (vendor_publisher(owner.process)) continue;
-        if (owner.process.executable == CLIENT) return "inherited_miio_drm_cleanup_required";
-        return "unexpected_drm_owner_blocks_trial";
-      }
-      return {};
+      return classify_display_owners(owners,[&](const ProcessIdentity &process) {
+        return (process.pid==stock.processes[0].pid && process.start==stock.processes[0].start) ||
+               vendor_publisher(process);
+      },CLIENT);
     }, [&]() { return stock.verified && same_process(stock.processes[0]); }, []() {
       // /proc/uptime is read-only and monotonic on the admitted old kernel.
       double seconds=0;
@@ -104,18 +101,37 @@ template<class Policy> class BasicDisplayMaintenance {
     std::vector<DisplayOwner> owners;
     return handoff_inventory(stock,owners);
   }
+  static bool stock_only_ready(const StockInspection &stock) {
+    std::vector<DisplayOwner> owners;
+    const auto objection=handoff_inventory(stock,owners);
+    return stock_display_ready(objection,[&]() {
+      // Match the repair policy without consuming a repair or signalling
+      // anyone. Verify the same birth that held the fd in this inventory.
+      const auto clients=client_processes();
+      if(clients.size()!=1 || client_error_(clients.front()))return false;
+      const auto &client=clients.front();
+      for(const auto &owner:owners)
+        if(owner.process.pid==client.pid && owner.process.start==client.start)
+          return drm_descriptor_count(client.pid) && same_process(client) && same_process(stock.processes[0]);
+      return false;
+    });
+  }
+  static const char *client_error_(const ProcessIdentity &client) {
+    if(sha_file(CLIENT)!=Policy::client_sha() || sha_file(SCRIPT)!=Policy::script_sha())
+      return "unverified_miio_client_or_script";
+    if(!client.running() || process_arguments(client.pid)!=client_arguments())
+      return "miio_identity_or_arguments_changed";
+    return nullptr;
+  }
   bool start(const StockInspection& stock) {
     error_.clear();
     if (!stock.verified || busy() || attempted_) return fail("cleanup_already_requested_or_unverified");
-    if (sha_file(CLIENT) != Policy::client_sha() || sha_file(SCRIPT) != Policy::script_sha())
-      return fail("unverified_miio_client_or_script");
     // Verify exactly one known binary and its whole argv without sending argv
     // to the caller. Do not execute the vendor script's ps/grep kill loop.
     const auto clients=client_processes();
     if(clients.size()!=1)return fail("miio_client_not_unique");
     original_ = clients.front();
-    if (!original_.running() || process_arguments(original_.pid) != client_arguments())
-      return fail("miio_identity_or_arguments_changed");
+    if (const char *error=client_error_(original_))return fail(error);
     if (!drm_descriptor_count(original_.pid)) { state_ = "already-clean"; return true; }
     for (const auto& identity : stock.processes)
       if (!same_process(identity) || !process_identity(identity.pid).running())

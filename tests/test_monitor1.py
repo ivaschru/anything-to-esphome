@@ -86,6 +86,9 @@ class Monitor1Tests(unittest.TestCase):
     def test_kernel_power_parser(self):
         self.run_cpp("test_power_supply.cpp")
 
+    def test_stock_update_never_confers_a_display_handoff(self):
+        self.run_cpp("test_display_update.cpp")
+
     @unittest.skipUnless(
         sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0,
         "Real Linux root child-only OOM/PDEATHSIG fixture; CI runs its explicit root step",

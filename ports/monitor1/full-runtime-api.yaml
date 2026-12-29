@@ -115,6 +115,11 @@ api:
       then:
         - api.respond:
             data: !lambda id(full_runtime).inspect_start(root);
+    - action: full_runtime_inspect_update
+      supports_response: only
+      then:
+        - api.respond:
+            data: !lambda id(full_runtime).inspect_update(root);
     - action: full_runtime_install_wifi_store
       supports_response: only
       then:

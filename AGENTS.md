@@ -1,5 +1,13 @@
 # Anything to ESPHome
 
+- Monitor 1 S8 v5 and SCD40 v4 separate stock-only update checks from
+  display takeover. Inspect every owner before classifying an inherited
+  miio fd. Only the verified unique client can coexist with stock during
+  API recovery, completed core session retirement, inactive staging and
+  next-boot enablement. Keep inspect_start, preparation and launch strict.
+  Neither update inspection nor storage may signal a process. Test mixed
+  owner order, duplicate clients and refusal in test_display_update.cpp.
+
 - Monitor 1 browser host validators read/parse/hash package files through
   `monitor1_browser_stage.async_checked` and HA's `async_add_executor_job`.
   Keep complete disk operations off the HA loop, including nested validators

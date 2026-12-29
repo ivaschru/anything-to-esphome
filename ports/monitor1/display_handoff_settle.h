@@ -10,6 +10,28 @@
 #include <string>
 
 namespace cgs1_net_trial {
+// A stock child may inherit SnowApp's card fd. Scan the entire snapshot:
+// a known child must never hide another owner later in /proc enumeration.
+// Only a *single* miio owner can enter the existing one-shot repair path.
+template<class Owners, class Allowed>
+std::string classify_display_owners(const Owners &owners, Allowed allowed, const char *client) {
+  bool inherited=false;
+  for(const auto &owner:owners) {
+    if(allowed(owner.process))continue;
+    if(inherited || owner.process.executable!=client)return "unexpected_drm_owner_blocks_trial";
+    inherited=true;
+  }
+  return inherited?"inherited_miio_drm_cleanup_required":"";
+}
+
+// Reopening the stock API or writing inactive firmware never takes the
+// display. Only those operations may proceed with a verified inherited fd.
+// Native launch always uses the unmodified handoff objection instead.
+template<class Verify>
+bool stock_display_ready(const std::string &objection, Verify verify) {
+  return objection.empty() || (objection=="inherited_miio_drm_cleanup_required" && verify());
+}
+
 template<class Read, class Identity, class Clock, class Pause>
 std::string settle_display_handoff(Read read, Identity current, Clock clock, Pause pause) {
   const uint64_t began=clock();

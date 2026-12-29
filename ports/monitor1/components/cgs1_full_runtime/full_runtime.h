@@ -104,7 +104,7 @@ class FullRuntime : public Component {
       root["error"]="idle_bridge_and_exact_sealed_pair_required";return;
     }
     cgs1_net_trial::StockInspection stock;cgs1_supervisor::OriginalEffects effects;
-    if(!policy_->capture(stock,effects) || stock.boot_id!=text_(expected_boot) ||
+    if(!policy_->capture_for_update(stock,effects) || stock.boot_id!=text_(expected_boot) ||
         stock.bridge_sha!=text_(expected_bridge)) {
       root["error"]="quiet_stock_exact_bridge_and_boot_required";return;
     }
@@ -123,7 +123,10 @@ class FullRuntime : public Component {
   }
   void set_core_boot_mode(bool enabled,JsonObject root) {
     root["ok"]=false;root["enabled"]=false;
-    if(!core_release_autostart_ || !quiet_stock_() || !open_core_store_(false)) {
+    // Enabling the just-saved pair only changes the next boot. Starting
+    // anything on this boot still requires a separate strict capture.
+    const bool staged=enabled && staged_pair_saved_ && staged_uploads_released_;
+    if(!core_release_autostart_ || !quiet_stock_(staged) || !open_core_store_(false)) {
       root["error"]="core_profile_quiet_stock_and_store_required";return;
     }
     const bool saved=core_store_->set_enabled(enabled);
@@ -175,7 +178,12 @@ class FullRuntime : public Component {
       root["error"]="post_return_network_operation_still_active";return;
     }
     cgs1_net_trial::StockInspection stock;cgs1_supervisor::OriginalEffects effects;
-    if(!policy_->capture(stock,effects)) {root["error"]="fresh_fixed_stock_required";return;}
+    // Retire only the completed, disarmed core session under the storage
+    // policy. A trial or a different session keeps its strict handoff check.
+    const bool returned=core_release_autostart_ && boot_return_mode_saved_ && previous==boot_job_;
+    if(!(returned?policy_->capture_for_update(stock,effects):policy_->capture(stock,effects))) {
+      root["error"]="fresh_fixed_stock_required";return;
+    }
     // Allocate the empty replacements first. No file is removed, no previous
     // nonce is reused and no hardware action is queued here. Destruction order
     // closes captures before the scope anchor and its materialized runtime FD.
@@ -209,18 +217,20 @@ class FullRuntime : public Component {
     last_cache_purge_ok_=last_cache_purge_.purge_inactive_cache(name,native,guardian);
     cache_report_(root);
   }
-  void inspect_start(JsonObject root) const {
-    // Read the SAME fixed board capture used immediately before guardian
-    // creation. This creates no plan/file/lease, suspends nothing and cannot
-    // queue a launch. A successful read is historical metadata only: spawn_
-    // must still repeat its own complete capture after the request response.
+  void inspect_start(JsonObject root) const { inspect_stock_(root,false); }
+  void inspect_update(JsonObject root) const { inspect_stock_(root,true); }
+ private:
+  void inspect_stock_(JsonObject root,bool update) const {
+    // Each read mirrors its own operation. Neither creates a plan or a
+    // lease. The corresponding writer must repeat the entire board check.
     root["ok"]=false;root["read_only"]=true;
     root["process_signals_exposed"]=false;root["network_mutations_exposed"]=false;
-    if(!policy_ || !coordinator_ || coordinator_->phase()!=cgs1_supervisor::CoordinatorPhase::IDLE) {
+    if((update && !core_release_autostart_) || !policy_ || !coordinator_ ||
+        coordinator_->phase()!=cgs1_supervisor::CoordinatorPhase::IDLE) {
       root["error"]="idle_bridge_required";return;
     }
     cgs1_net_trial::StockInspection stock;cgs1_supervisor::OriginalEffects effects;
-    const bool captured=policy_->capture(stock,effects);
+    const bool captured=update?policy_->capture_for_update(stock,effects):policy_->capture(stock,effects);
     root["ok"]=captured;root["error"]=policy_->capture_error();
     root["stock_error"]=policy_->capture_stock_error();
     if(captured) {
@@ -229,6 +239,7 @@ class FullRuntime : public Component {
       root["brightness"]=effects.brightness;
     }
   }
+ public:
   void install_wifi_store(JsonObject root) const {
     // Installation is allowed only while the real stock application is
     // available and no full takeover owns hardware. It creates one fixed own
@@ -550,12 +561,12 @@ class FullRuntime : public Component {
   std::string boot_job_,boot_id_,boot_error_;
   std::string staged_save_job_;
   bool staged_pair_saved_{false},staged_uploads_released_{false};
-  bool quiet_stock_() {
+  bool quiet_stock_(bool staged_update=false) {
     if(!coordinator_ || !policy_)return false;
     const auto phase=coordinator_->phase();
     if(phase!=cgs1_supervisor::CoordinatorPhase::IDLE && !coordinator_->quiescent_for_new_session())return false;
     cgs1_net_trial::StockInspection stock;cgs1_supervisor::OriginalEffects effects;
-    return policy_->capture(stock,effects);
+    return staged_update?policy_->capture_for_update(stock,effects):policy_->capture(stock,effects);
   }
   bool open_core_store_(bool create) {
     // Close the child before its fenced parent. The parent object holds every

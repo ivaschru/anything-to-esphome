@@ -21,16 +21,20 @@ class Cgs1BridgePolicy {
   const std::string&capture_error()const{return capture_error_;}
   const std::string&capture_stock_error()const{return capture_stock_error_;}
   bool capture(cgs1_net_trial::StockInspection &stock,OriginalEffects &effects) {
-    return capture_(stock,effects,false);
+    return capture_(stock,effects,Purpose::TAKEOVER);
+  }
+  bool capture_for_update(cgs1_net_trial::StockInspection &stock,OriginalEffects &effects) {
+    return capture_(stock,effects,Purpose::UPDATE);
   }
   // Only the fixed Linux reboot admission calls this read. It preserves all
   // stock/PM/mux/brightness checks and may recognize the exact repairable miio
   // owner. It is not the capture used to create a native takeover plan.
   bool capture_for_core_reboot(cgs1_net_trial::StockInspection &stock,OriginalEffects &effects) {
-    return capture_(stock,effects,true);
+    return capture_(stock,effects,Purpose::REBOOT);
   }
  private:
-  bool capture_(cgs1_net_trial::StockInspection &stock,OriginalEffects &effects,bool for_reboot) {
+  enum class Purpose {TAKEOVER,UPDATE,REBOOT};
+  bool capture_(cgs1_net_trial::StockInspection &stock,OriginalEffects &effects,Purpose purpose) {
     // Preserve the exact admission order and refusals, but retain a fixed
     // diagnostic label BEFORE guardian fork/log creation. A generic capture
     // failure otherwise makes a harmless pre-acquire refusal indistinguishable
@@ -41,9 +45,14 @@ class Cgs1BridgePolicy {
     if(!stock.inspect()) {
       capture_stock_error_=stock.error;return capture_fail_("stock_inspection_refused");
     }
-    const auto display=cgs1_net_trial::DisplayMaintenance::handoff_objection(stock);
-    if(for_reboot?!core_reboot_display_ready(display):!display.empty())
-      return capture_fail_("display_handoff_refused");
+    using Display=cgs1_net_trial::DisplayMaintenance;
+    if(purpose==Purpose::UPDATE) {
+      if(!Display::stock_only_ready(stock))return capture_fail_("display_handoff_refused");
+    } else {
+      const auto display=Display::handoff_objection(stock);
+      if(purpose==Purpose::REBOOT?!core_reboot_display_ready(display):!display.empty())
+        return capture_fail_("display_handoff_refused");
+    }
     const auto hardware=cgs1_pm::inspect();
     if(!hardware.write_only_supported() || !hardware.pinmux_readable)
       return capture_fail_("pm_hardware_inspection_refused");
@@ -79,7 +88,9 @@ class Cgs1BridgePolicy {
     cgs1_net_trial::StockInspection fresh;
     return fresh.inspect() && fresh.boot_id==plan.stock.boot_id &&
       fresh.processes[2].start==plan.stock.processes[2].start &&
-      cgs1_net_trial::DisplayMaintenance::handoff_objection(fresh).empty();
+      // The coordinator already proved native absence. SnowApp keeps the
+      // screen while the stock API reopens, even if miio started early.
+      cgs1_net_trial::DisplayMaintenance::stock_only_ready(fresh);
   }
  private:
   esphome::api::APIServer &api_;esphome::ESPHomeOTAComponent &ota_;
