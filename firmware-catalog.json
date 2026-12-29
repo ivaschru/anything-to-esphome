@@ -73,14 +73,14 @@
   "runtime_releases": {
     "monitor1-s8": {
       "build": {
-        "entry": "ports/monitor1/build_update_candidate.py",
+        "entry": "tools/build_monitor1_templates.py",
         "esphome": "2026.10.1",
-        "private_profile_required": true,
-        "private_stock_qt_required": true,
-        "source_ref": "703ba39b97ab675ec3016fc4c78c46c4b289439b",
+        "private_profile_required": false,
+        "private_stock_qt_required": false,
+        "source_ref": "b1abcb9758b8cf40787b67b8c11e100d102d0662",
         "ziglang": "0.14.1"
       },
-      "delivery": "source-build-private-profile",
+      "delivery": "shared-templates-local-profile",
       "features": [
         "Full ESPHome interface",
         "CO2, temperature, humidity and tVOC",
@@ -90,7 +90,8 @@
         "Guarded factory return",
         "Panel clock sync with Home Assistant on connection and every hour",
         "Manual remote restart after return to the factory interface",
-        "Stock display retained during updates with a verified inherited Xiaomi display descriptor"
+        "Stock display retained during updates with a verified inherited Xiaomi display descriptor",
+        "Home Assistant prepares the update locally on an administrator click"
       ],
       "format": "qingping-monitor1-runtime-source-v1",
       "hardware": {
@@ -102,40 +103,60 @@
       },
       "limitations": [
         "Initial USB/HACS installation is experimental and is not enabled by this release.",
-        "HA installation requires an administrator and the exact previous and target private builds.",
+        "Requires integration 0.3.21+, saved device profile and current rollback copy.",
         "Personalized ARM programs and the matching vendor Qt library stay private.",
         "Cold power cycling, absent-AP recovery and battery transitions are not hardware-qualified for this release.",
         "Bluetooth proxy is not implemented."
       ],
       "package_family": "cgs1-linux-armv7-full-runtime",
       "profile": "monitor1-s8",
-      "public_version": 5,
+      "public_version": 6,
       "qualification": {
         "automatic_update_ready": false,
         "exact_release_build_hardware_tested": false,
         "existing_private_runtime_tested": true,
         "initial_installation_ready": false
       },
-      "release_url": "https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-s8-v5",
+      "release_url": "https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-s8-v6",
       "source": {
-        "sha256": "291c42044bb6a9817e151778549f124d651c4f9ad6771d1429b4b4459188cadd",
-        "size": 1014015,
-        "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-s8-v5/monitor1-runtime-source.tar.gz"
+        "sha256": "ec09e5476bb9c2f453471873d02340d2355026c63c14d31262cbdc6710f9acad",
+        "size": 1016548,
+        "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-s8-v6/monitor1-runtime-source.tar.gz"
       },
-      "source_commit": "703ba39b97ab675ec3016fc4c78c46c4b289439b",
-      "source_url": "https://github.com/ivaschru/anything-to-esphome/tree/703ba39b97ab675ec3016fc4c78c46c4b289439b",
-      "summary": "With integration 0.3.20, future updates can continue if the verified Xiaomi service retains display access. / \u0421 \u0438\u043d\u0442\u0435\u0433\u0440\u0430\u0446\u0438\u0435\u0439 0.3.20 \u0441\u043b\u0435\u0434\u0443\u044e\u0449\u0438\u0435 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f \u0441\u043c\u043e\u0433\u0443\u0442 \u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0438\u0442\u044c\u0441\u044f, \u0435\u0441\u043b\u0438 \u043f\u0440\u043e\u0432\u0435\u0440\u0435\u043d\u043d\u0430\u044f \u0441\u043b\u0443\u0436\u0431\u0430 Xiaomi \u0441\u043e\u0445\u0440\u0430\u043d\u0438\u043b\u0430 \u0434\u043e\u0441\u0442\u0443\u043f \u043a \u044d\u043a\u0440\u0430\u043d\u0443."
+      "source_commit": "b1abcb9758b8cf40787b67b8c11e100d102d0662",
+      "source_url": "https://github.com/ivaschru/anything-to-esphome/tree/b1abcb9758b8cf40787b67b8c11e100d102d0662",
+      "summary": "Select Update in Home Assistant. Your saved settings and keys stay local. / \u041d\u0430\u0436\u043c\u0438\u0442\u0435 \u00ab\u041e\u0431\u043d\u043e\u0432\u0438\u0442\u044c\u00bb \u0432 Home Assistant. \u0421\u043e\u0445\u0440\u0430\u043d\u0451\u043d\u043d\u044b\u0435 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438 \u0438 \u043a\u043b\u044e\u0447\u0438 \u043e\u0441\u0442\u0430\u044e\u0442\u0441\u044f \u0443 \u0432\u0430\u0441.",
+      "update": {
+        "format": "cgs1-local-profile-v1",
+        "programs": {
+          "bridge-program": {
+            "sha256": "7c05d2a2318a8f8076fb825bf03418d9f96506ced650cd53f13f707333c1d7a1",
+            "size": 3609840,
+            "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-s8-v6/bridge-program.template"
+          },
+          "guardian-program": {
+            "sha256": "a5e6cfcff7c95b7ab2e2068a3c400ded8cd255332fc2f1d1e2b9f8a1d9e1a6d5",
+            "size": 3286760,
+            "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-s8-v6/guardian-program.template"
+          },
+          "native-program": {
+            "sha256": "217b510afd64f08a7048fe62975e51a8a025d8167bc9acb6eca956c002d5bb23",
+            "size": 4082168,
+            "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-s8-v6/native-program.template"
+          }
+        }
+      }
     },
     "monitor1-scd40": {
       "build": {
-        "entry": "ports/monitor1/build_update_candidate.py",
+        "entry": "tools/build_monitor1_templates.py",
         "esphome": "2026.10.1",
-        "private_profile_required": true,
-        "private_stock_qt_required": true,
-        "source_ref": "703ba39b97ab675ec3016fc4c78c46c4b289439b",
+        "private_profile_required": false,
+        "private_stock_qt_required": false,
+        "source_ref": "b1abcb9758b8cf40787b67b8c11e100d102d0662",
         "ziglang": "0.14.1"
       },
-      "delivery": "source-build-private-profile",
+      "delivery": "shared-templates-local-profile",
       "features": [
         "Full ESPHome interface",
         "CO2, temperature, humidity and tVOC",
@@ -144,7 +165,8 @@
         "English/Russian UI",
         "Guarded factory return",
         "Manual remote restart after return to the factory interface",
-        "Stock display retained during updates with a verified inherited Xiaomi display descriptor"
+        "Stock display retained during updates with a verified inherited Xiaomi display descriptor",
+        "Home Assistant prepares the update locally on an administrator click"
       ],
       "format": "qingping-monitor1-runtime-source-v1",
       "hardware": {
@@ -156,29 +178,49 @@
       },
       "limitations": [
         "Initial USB/HACS installation is experimental and is not enabled by this release.",
-        "HA installation requires an administrator and the exact previous and target private builds.",
+        "Requires integration 0.3.21+, saved device profile and current rollback copy.",
         "Personalized ARM programs and the matching vendor Qt library stay private.",
         "Cold power cycling, absent-AP recovery and battery transitions are not hardware-qualified for this release.",
         "Bluetooth proxy is not implemented."
       ],
       "package_family": "cgs1-linux-armv7-full-runtime",
       "profile": "monitor1-scd40",
-      "public_version": 4,
+      "public_version": 5,
       "qualification": {
         "automatic_update_ready": false,
         "exact_release_build_hardware_tested": false,
         "existing_private_runtime_tested": true,
         "initial_installation_ready": false
       },
-      "release_url": "https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-scd40-v4",
+      "release_url": "https://github.com/ivaschru/anything-to-esphome/tree/firmware-monitor1-scd40-v5",
       "source": {
-        "sha256": "291c42044bb6a9817e151778549f124d651c4f9ad6771d1429b4b4459188cadd",
-        "size": 1014015,
-        "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-scd40-v4/monitor1-runtime-source.tar.gz"
+        "sha256": "ec09e5476bb9c2f453471873d02340d2355026c63c14d31262cbdc6710f9acad",
+        "size": 1016548,
+        "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-scd40-v5/monitor1-runtime-source.tar.gz"
       },
-      "source_commit": "703ba39b97ab675ec3016fc4c78c46c4b289439b",
-      "source_url": "https://github.com/ivaschru/anything-to-esphome/tree/703ba39b97ab675ec3016fc4c78c46c4b289439b",
-      "summary": "With integration 0.3.20, future updates can continue if the verified Xiaomi service retains display access. / \u0421 \u0438\u043d\u0442\u0435\u0433\u0440\u0430\u0446\u0438\u0435\u0439 0.3.20 \u0441\u043b\u0435\u0434\u0443\u044e\u0449\u0438\u0435 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f \u0441\u043c\u043e\u0433\u0443\u0442 \u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0438\u0442\u044c\u0441\u044f, \u0435\u0441\u043b\u0438 \u043f\u0440\u043e\u0432\u0435\u0440\u0435\u043d\u043d\u0430\u044f \u0441\u043b\u0443\u0436\u0431\u0430 Xiaomi \u0441\u043e\u0445\u0440\u0430\u043d\u0438\u043b\u0430 \u0434\u043e\u0441\u0442\u0443\u043f \u043a \u044d\u043a\u0440\u0430\u043d\u0443."
+      "source_commit": "b1abcb9758b8cf40787b67b8c11e100d102d0662",
+      "source_url": "https://github.com/ivaschru/anything-to-esphome/tree/b1abcb9758b8cf40787b67b8c11e100d102d0662",
+      "summary": "Select Update in Home Assistant. Your saved settings and keys stay local. / \u041d\u0430\u0436\u043c\u0438\u0442\u0435 \u00ab\u041e\u0431\u043d\u043e\u0432\u0438\u0442\u044c\u00bb \u0432 Home Assistant. \u0421\u043e\u0445\u0440\u0430\u043d\u0451\u043d\u043d\u044b\u0435 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438 \u0438 \u043a\u043b\u044e\u0447\u0438 \u043e\u0441\u0442\u0430\u044e\u0442\u0441\u044f \u0443 \u0432\u0430\u0441.",
+      "update": {
+        "format": "cgs1-local-profile-v1",
+        "programs": {
+          "bridge-program": {
+            "sha256": "aca703237ec50d705a71142df865111d229a595331d000b1252545a11a5cdb33",
+            "size": 3609840,
+            "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-scd40-v5/bridge-program.template"
+          },
+          "guardian-program": {
+            "sha256": "54cf78126f824e7d039e097d9c70cb98156d67ecda1b2103bffdca2a7509c02d",
+            "size": 3286760,
+            "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-scd40-v5/guardian-program.template"
+          },
+          "native-program": {
+            "sha256": "08e556b9a079c40cdbb5eeec66e6f6b0874c3fa6993bfe0833ebd4f210029b60",
+            "size": 4078768,
+            "url": "https://raw.githubusercontent.com/ivaschru/anything-to-esphome/firmware-monitor1-scd40-v5/native-program.template"
+          }
+        }
+      }
     }
   }
 }
